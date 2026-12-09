@@ -1,0 +1,103 @@
+# Release Gate Forge Manifest
+# Run `forge register` on Day 0 to populate a real app.id and update remotes[].baseUrl
+# with your stable HTTPS FastAPI backend URL before running `forge deploy`.
+app:
+  id: ari:cloud:ecosystem::app/00000000-0000-0000-0000-000000000000
+  runtime:
+    name: nodejs22.x
+
+modules:
+  rovo:agentConnector:
+    - key: release-gate-agent
+      name: Release Gate
+      description: >
+        Auditable pre-release readiness agent. Assign a release ticket to @ReleaseGate
+        to evaluate Jira blockers, Confluence runbooks, staging deployments, and AI evals
+        across Teamwork Graph and post a cited GO / RISKY / NO-GO verdict.
+      productContexts:
+        - jira
+      protocols:
+        agent2Agent:
+          version: "1.0"
+          streaming: false
+          pushNotifications: false
+          jsonRpcTransport:
+            endpoint: release-gate-a2a-endpoint
+
+  graph:connector:
+    - key: release-gate-signals-connector
+      name: Release Gate CI & AI Eval Connector
+      description: Ingests external staging deployment events and AI evaluation reports into Teamwork Graph.
+      icons:
+        light: resource:connector-icon-light
+        dark: resource:connector-icon-dark
+      objectTypes:
+        - atlassian:deployment
+        - atlassian:document
+      capabilities:
+        replicatesPermissions: true
+        syncFidelity: mirror
+        supportsIncrementalSync: true
+      lifecycle:
+        onConnectionChange:
+          function: onConnectionChange
+      triggers:
+        - key: release-gate-ingestion-trigger
+          function: runIngestion
+
+  jira:projectPage:
+    - key: release-gate-demo-page
+      title: Release Gate
+      resource: demo-ui-resource
+      render: native
+      resolver:
+        function: demoResolver
+
+  endpoint:
+    - key: release-gate-a2a-endpoint
+      remote: release-gate-remote
+      route:
+        path: /a2a/json-rpc
+      auth:
+        appUserToken:
+          enabled: true
+    - key: release-gate-evaluate-endpoint
+      remote: release-gate-remote
+      route:
+        path: /api/v1/evaluate
+      auth:
+        appUserToken:
+          enabled: true
+
+  function:
+    - key: onConnectionChange
+      handler: index.onConnectionChange
+    - key: runIngestion
+      handler: index.runIngestion
+    - key: demoResolver
+      handler: index.demoResolver
+
+remotes:
+  - key: release-gate-remote
+    baseUrl: https://release-gate.example.com
+    operations:
+      - compute
+
+resources:
+  - key: connector-icon-light
+    path: assets/icon-light.svg
+  - key: connector-icon-dark
+    path: assets/icon-dark.svg
+  - key: demo-ui-resource
+    path: src/frontend/projectPage.tsx
+
+permissions:
+  scopes:
+    - read:app-user-token
+    - read:jira-work
+    - write:jira-work
+    - read:confluence-content.summary
+    - read:graph:issue:jira
+    - read:graph:page:confluence
+    - read:graph:deployment:external
+    - read:graph:document:external
