@@ -1,7 +1,14 @@
 __pycache__/
 *.py[cod]
 .pytest_cache/
+.deepeval/
 .env
 *.db
+*.db-wal
+*.db-shm
+.venv/
+venv/
+.forge/
 node_modules/
 dist/
+forge-app/build/
