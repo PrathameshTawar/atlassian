@@ -1,0 +1,20 @@
+[project]
+name = "release-gate-backend"
+version = "0.1.0"
+description = "FastAPI Forge Remote A2A backend for Release Gate"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn>=0.32.0",
+    "pydantic>=2.10.0",
+    "pydantic-settings>=2.6.0",
+    "httpx>=0.28.0",
+    "PyJWT[crypto]>=2.10.0",
+    "google-genai>=1.0.0",
+    "tenacity>=9.0.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+pythonpath = ["."]
