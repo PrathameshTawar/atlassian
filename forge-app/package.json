@@ -1,0 +1,23 @@
+{
+  "name": "release-gate-forge-app",
+  "version": "0.1.0",
+  "description": "Release Gate: Assignable Rovo release readiness agent backed by Teamwork Graph and Forge Remote",
+  "private": true,
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint": "forge lint",
+    "deploy": "forge deploy"
+  },
+  "dependencies": {
+    "@forge/api": "^6.1.0",
+    "@forge/bridge": "^5.0.0",
+    "@forge/kvs": "^1.0.0",
+    "@forge/react": "^11.0.0",
+    "@forge/resolver": "^1.6.0",
+    "@forge/teamwork-graph": "^1.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  }
+}
