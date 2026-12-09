@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: release-gate-backend
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    plan: starter
+    healthCheckPath: /health
+    disk:
+      name: release-gate-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: PROVIDER_MODE
+        value: live
+      - key: LLM_MODE
+        value: gemini
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash
+      - key: SQLITE_DB_PATH
+        value: /data/release_gate.db
+      - key: FORGE_APP_ID
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
