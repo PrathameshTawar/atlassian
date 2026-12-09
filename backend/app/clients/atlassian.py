@@ -1,0 +1,526 @@
+from __future__ import annotations
+
+import json
+import logging
+from abc import ABC, abstractmethod
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import httpx
+from fastapi import HTTPException, status
+from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
+
+from app.config import Settings
+from app.models.evidence import (
+    AIEvalEvidence,
+    ConfluenceRunbookEvidence,
+    DeploymentEvidence,
+    JiraIssueEvidence,
+    OverrideRecord,
+    ReleaseEvidenceBundle,
+)
+from app.models.verdict import FollowUpAction
+from app.security.fit_auth import FITContext
+from app.security.sanitizer import sanitize_external_url, sanitize_untrusted_text
+
+logger = logging.getLogger("release_gate.atlassian")
+
+RESOLVED_STATUSES = {"done", "closed", "resolved", "completed", "mitigated"}
+
+
+class TransientUpstreamError(Exception):
+    """Raised on 429/5xx upstream errors eligible for exponential backoff."""
+
+
+def _user_has_access(allowed_users: list[str] | None, invoking_user: str) -> bool:
+    if allowed_users is None:
+        return True
+    return invoking_user in allowed_users
+
+
+class AtlassianProvider(ABC):
+    """Abstraction over Jira, Confluence, and Teamwork Graph access."""
+
+    @abstractmethod
+    async def fetch_release_bundle(
+        self,
+        issue_key: str,
+        invoking_user: str,
+        fit_ctx: FITContext | None = None,
+    ) -> ReleaseEvidenceBundle:
+        ...
+
+    @abstractmethod
+    async def post_verdict_comment(
+        self,
+        issue_key: str,
+        adf_doc: dict[str, Any],
+        fit_ctx: FITContext | None = None,
+    ) -> str:
+        ...
+
+    @abstractmethod
+    async def create_follow_up_issue(
+        self,
+        release_key: str,
+        project_key: str,
+        action: FollowUpAction,
+        fit_ctx: FITContext | None = None,
+    ) -> tuple[str, str]:
+        ...
+
+
+class FixtureAtlassianProvider(AtlassianProvider):
+    """Local fixture-backed provider supporting demo seeding, live flips, and strict ACL checks."""
+
+    def __init__(self, settings: Settings) -> None:
+        self._settings = settings
+        self._scenarios: dict[str, dict[str, Any]] = {}
+        self._posted_comments: dict[str, list[dict[str, Any]]] = {}
+        self._created_issues: dict[str, dict[str, Any]] = {}
+        self._issue_counter = 900
+        self.reload_fixtures()
+
+    def reload_fixtures(self) -> None:
+        path = Path(self._settings.fixtures_path)
+        if not path.is_absolute():
+            path = Path(__file__).resolve().parents[2] / path
+        if not path.exists():
+            self._scenarios = {}
+            return
+        with path.open("r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        self._scenarios = dict(data.get("releases", {}))
+
+    def seed_demo_data(self) -> list[str]:
+        """Reset demo fixtures to pristine state and return seeded issue keys."""
+        self.reload_fixtures()
+        self._posted_comments.clear()
+        self._created_issues.clear()
+        return list(self._scenarios.keys())
+
+    def resolve_blocker(self, release_key: str, blocker_key: str) -> bool:
+        """Simulate resolving a linked blocker (e.g., for the Flip-to-Green demo moment)."""
+        scenario = self._scenarios.get(release_key)
+        if not scenario:
+            return False
+        changed = False
+        for issue in scenario.get("linked_issues", []):
+            if issue.get("key") == blocker_key:
+                issue["status"] = "Done"
+                changed = True
+        return changed
+
+    def update_ai_eval(self, release_key: str, pass_rate: float, safety_pass_rate: float = 100.0) -> bool:
+        scenario = self._scenarios.get(release_key)
+        if not scenario or not scenario.get("ai_eval"):
+            return False
+        scenario["ai_eval"]["pass_rate"] = pass_rate
+        scenario["ai_eval"]["safety_pass_rate"] = safety_pass_rate
+        return True
+
+    def get_posted_comments(self, issue_key: str) -> list[dict[str, Any]]:
+        return list(self._posted_comments.get(issue_key, []))
+
+    async def fetch_release_bundle(
+        self,
+        issue_key: str,
+        invoking_user: str,
+        fit_ctx: FITContext | None = None,
+    ) -> ReleaseEvidenceBundle:
+        scenario = self._scenarios.get(issue_key)
+        if not scenario:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Release issue '{issue_key}' not found or inaccessible.",
+            )
+
+        if not _user_has_access(scenario.get("allowed_users"), invoking_user):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Release issue '{issue_key}' not found or inaccessible.",
+            )
+
+        injection_detected = False
+        desc_san = sanitize_untrusted_text(
+            scenario.get("description", ""), max_chars=self._settings.max_description_chars
+        )
+        injection_detected = injection_detected or desc_san.injection_detected
+
+        sanitized_comments: list[str] = []
+        override_record: OverrideRecord | None = None
+        for raw_comment in scenario.get("comments", []):
+            c_san = sanitize_untrusted_text(raw_comment, max_chars=500)
+            injection_detected = injection_detected or c_san.injection_detected
+            sanitized_comments.append(c_san.text)
+            if "release-gate-override:" in c_san.text.lower() and not c_san.injection_detected:
+                reason = c_san.text.split(":", 1)[1].strip() if ":" in c_san.text else "Emergency override"
+                override_record = OverrideRecord(
+                    author=invoking_user,
+                    reason=reason[:200],
+                    created_at=datetime.now(timezone.utc),
+                )
+
+        # Traverse linked issues safely (deduplicating circular links & enforcing user ACLs)
+        visited_keys: set[str] = {issue_key}
+        visible_issues: list[JiraIssueEvidence] = []
+        omitted_restricted = 0
+
+        for raw_issue in scenario.get("linked_issues", []):
+            child_key = str(raw_issue.get("key", ""))
+            if not child_key or child_key in visited_keys:
+                continue
+            visited_keys.add(child_key)
+
+            if raw_issue.get("deleted"):
+                continue
+
+            if not _user_has_access(raw_issue.get("allowed_users"), invoking_user) or raw_issue.get(
+                "restricted_project"
+            ) and invoking_user not in (raw_issue.get("allowed_users") or []):
+                omitted_restricted += 1
+                continue
+
+            summary_san = sanitize_untrusted_text(raw_issue.get("summary", ""), max_chars=240)
+            body_san = sanitize_untrusted_text(
+                raw_issue.get("description", ""), max_chars=self._settings.max_description_chars
+            )
+            injection_detected = (
+                injection_detected or summary_san.injection_detected or body_san.injection_detected
+            )
+
+            child_comments: list[str] = []
+            for rc in raw_issue.get("comments", []):
+                rc_san = sanitize_untrusted_text(rc, max_chars=400)
+                injection_detected = injection_detected or rc_san.injection_detected
+                child_comments.append(rc_san.text)
+
+            safe_url = (
+                sanitize_external_url(raw_issue.get("url"))
+                or f"https://demo.atlassian.net/browse/{child_key}"
+            )
+
+            # Deduplicate circular linked keys referencing already-visited nodes
+            filtered_links = [lk for lk in raw_issue.get("linked_keys", []) if lk not in visited_keys]
+
+            visible_issues.append(
+                JiraIssueEvidence(
+                    key=child_key,
+                    summary=summary_san.text,
+                    issue_type=str(raw_issue.get("issue_type", "Bug")),
+                    priority=str(raw_issue.get("priority", "Medium")),
+                    status=str(raw_issue.get("status", "Open")),
+                    owner=raw_issue.get("owner"),
+                    owner_account_id=raw_issue.get("owner_account_id"),
+                    description=body_san.text,
+                    comments=child_comments,
+                    url=safe_url,
+                    linked_keys=filtered_links,
+                    allowed_users=raw_issue.get("allowed_users"),
+                    restricted_project=bool(raw_issue.get("restricted_project", False)),
+                )
+            )
+
+        total_visible = len(visible_issues)
+        truncated_count = 0
+        if total_visible > self._settings.max_issues_in_context:
+            truncated_count = total_visible - self._settings.max_issues_in_context
+            # Prioritize high-severity/open issues first so P0/P1 blockers are never truncated away
+            severity_rank = {"p0": 0, "highest": 0, "critical": 0, "p1": 1, "high": 1, "p2": 2, "medium": 2}
+            visible_issues.sort(
+                key=lambda item: (
+                    1 if item.status.lower() in RESOLVED_STATUSES else 0,
+                    severity_rank.get(item.priority.lower(), 3),
+                )
+            )
+            visible_issues = visible_issues[: self._settings.max_issues_in_context]
+
+        # Runbook (user-scoped)
+        runbook: ConfluenceRunbookEvidence | None = None
+        raw_rb = scenario.get("runbook")
+        if raw_rb:
+            if _user_has_access(raw_rb.get("allowed_users"), invoking_user):
+                rb_title = sanitize_untrusted_text(raw_rb.get("title", "Release Runbook"), max_chars=200)
+                rb_excerpt = sanitize_untrusted_text(raw_rb.get("excerpt", ""), max_chars=600)
+                injection_detected = (
+                    injection_detected or rb_title.injection_detected or rb_excerpt.injection_detected
+                )
+                rb_url = sanitize_external_url(raw_rb.get("url")) or "https://demo.atlassian.net/wiki"
+                runbook = ConfluenceRunbookEvidence(
+                    page_id=str(raw_rb["page_id"]),
+                    title=rb_title.text,
+                    url=rb_url,
+                    updated_at=datetime.fromisoformat(raw_rb["updated_at"]),
+                    archived=bool(raw_rb.get("archived", False)),
+                    excerpt=rb_excerpt.text,
+                )
+            else:
+                omitted_restricted += 1
+
+        # Graph objects: deployment + AI eval (with simulated partial failure option)
+        partial_graph_error = scenario.get("partial_graph_error")
+        deployment: DeploymentEvidence | None = None
+        ai_eval: AIEvalEvidence | None = None
+
+        if not partial_graph_error:
+            raw_dep = scenario.get("deployment")
+            if raw_dep:
+                dep_url = sanitize_external_url(raw_dep.get("url")) or "https://ci.example.com"
+                deployment = DeploymentEvidence(
+                    external_id=str(raw_dep["external_id"]),
+                    display_name=sanitize_untrusted_text(raw_dep["display_name"], max_chars=160).text,
+                    environment=raw_dep.get("environment", "staging"),
+                    state=raw_dep.get("state", "successful"),
+                    url=dep_url,
+                    updated_at=datetime.fromisoformat(raw_dep["updated_at"]),
+                )
+
+            raw_eval = scenario.get("ai_eval")
+            if raw_eval and _user_has_access(raw_eval.get("allowed_users"), invoking_user):
+                eval_url = sanitize_external_url(raw_eval.get("url")) or "https://evals.example.com"
+                ai_eval = AIEvalEvidence(
+                    external_id=str(raw_eval["external_id"]),
+                    title=sanitize_untrusted_text(raw_eval["title"], max_chars=160).text,
+                    pass_rate=float(raw_eval["pass_rate"]),
+                    safety_pass_rate=float(raw_eval.get("safety_pass_rate", 100.0)),
+                    url=eval_url,
+                    updated_at=datetime.fromisoformat(raw_eval["updated_at"]),
+                )
+
+        release_url = (
+            sanitize_external_url(scenario.get("url"))
+            or f"https://demo.atlassian.net/browse/{issue_key}"
+        )
+        summary_clean = sanitize_untrusted_text(scenario.get("summary", issue_key), max_chars=240)
+
+        return ReleaseEvidenceBundle(
+            release_key=issue_key,
+            release_summary=summary_clean.text,
+            release_url=release_url,
+            project_key=str(scenario.get("project_key", issue_key.split("-")[0])),
+            release_status=str(scenario.get("status", "In Progress")),
+            issue_type=str(scenario.get("issue_type", "Release")),
+            description=desc_san.text,
+            comments=sanitized_comments,
+            invoking_user=invoking_user,
+            linked_issues=visible_issues,
+            runbook=runbook,
+            deployment=deployment,
+            ai_eval=ai_eval,
+            override=override_record,
+            partial_graph_error=partial_graph_error,
+            omitted_restricted_count=omitted_restricted,
+            total_linked_count=total_visible,
+            truncated_issues_count=truncated_count,
+            injection_detected=injection_detected,
+        )
+
+    async def post_verdict_comment(
+        self,
+        issue_key: str,
+        adf_doc: dict[str, Any],
+        fit_ctx: FITContext | None = None,
+    ) -> str:
+        comment_id = f"comment-{len(self._posted_comments.get(issue_key, [])) + 1}"
+        self._posted_comments.setdefault(issue_key, []).append(
+            {"id": comment_id, "body": adf_doc}
+        )
+        return comment_id
+
+    async def create_follow_up_issue(
+        self,
+        release_key: str,
+        project_key: str,
+        action: FollowUpAction,
+        fit_ctx: FITContext | None = None,
+    ) -> tuple[str, str]:
+        self._issue_counter += 1
+        new_key = f"{project_key}-{self._issue_counter}"
+        new_url = f"https://demo.atlassian.net/browse/{new_key}"
+        self._created_issues[new_key] = {
+            "key": new_key,
+            "parent": release_key,
+            "summary": action.title,
+            "owner": action.owner,
+        }
+        return new_key, new_url
+
+
+class LiveAtlassianProvider(AtlassianProvider):
+    """User-scoped live Jira + Teamwork Graph provider backed by Forge Remote OAuth headers."""
+
+    def __init__(self, settings: Settings) -> None:
+        self._settings = settings
+
+    @staticmethod
+    def _auth_headers(fit_ctx: FITContext | None) -> dict[str, str]:
+        if not fit_ctx or not fit_ctx.user_oauth_token:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Missing x-forge-oauth-user token; user-scoped access required.",
+            )
+        return {
+            "Authorization": f"Bearer {fit_ctx.user_oauth_token}",
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+        }
+
+    @retry(
+        retry=retry_if_exception_type(TransientUpstreamError),
+        stop=stop_after_attempt(3),
+        wait=wait_exponential(multiplier=0.5, min=0.5, max=4),
+        reraise=True,
+    )
+    async def _request_with_retry(
+        self,
+        client: httpx.AsyncClient,
+        method: str,
+        url: str,
+        headers: dict[str, str],
+        json_body: dict[str, Any] | None = None,
+    ) -> httpx.Response:
+        resp = await client.request(method, url, headers=headers, json=json_body)
+        if resp.status_code == 429 or resp.status_code >= 500:
+            raise TransientUpstreamError(f"Upstream returned HTTP {resp.status_code}")
+        return resp
+
+    async def fetch_release_bundle(
+        self,
+        issue_key: str,
+        invoking_user: str,
+        fit_ctx: FITContext | None = None,
+    ) -> ReleaseEvidenceBundle:
+        headers = self._auth_headers(fit_ctx)
+        assert fit_ctx is not None
+        cloud_id = fit_ctx.cloud_id or ""
+        jira_base = f"{fit_ctx.api_base_url.rstrip('/')}/ex/jira/{cloud_id}/rest/api/3"
+        twg_url = f"{fit_ctx.api_base_url.rstrip('/')}/gateway/api/graphql/twg"
+
+        async with httpx.AsyncClient(timeout=self._settings.atlassian_timeout_seconds) as client:
+            issue_resp = await self._request_with_retry(
+                client, "GET", f"{jira_base}/issue/{issue_key}", headers
+            )
+            if issue_resp.status_code in (401, 403, 404):
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"Release issue '{issue_key}' not found or inaccessible.",
+                )
+            issue_resp.raise_for_status()
+            issue_data = issue_resp.json()
+            fields = issue_data.get("fields", {})
+            issue_id = str(issue_data.get("id", ""))
+            project_key = str(fields.get("project", {}).get("key", issue_key.split("-")[0]))
+
+            # Extract linked Jira issues directly visible to the invoking user
+            linked_issues: list[JiraIssueEvidence] = []
+            for link in fields.get("issuelinks", [])[: self._settings.max_issues_in_context]:
+                target = link.get("outwardIssue") or link.get("inwardIssue")
+                if not target:
+                    continue
+                t_key = str(target.get("key", ""))
+                t_fields = target.get("fields", {})
+                linked_issues.append(
+                    JiraIssueEvidence(
+                        key=t_key,
+                        summary=sanitize_untrusted_text(t_fields.get("summary", ""), 240).text,
+                        issue_type=str(t_fields.get("issuetype", {}).get("name", "Task")),
+                        priority=str(t_fields.get("priority", {}).get("name", "Medium")),
+                        status=str(t_fields.get("status", {}).get("name", "Open")),
+                        url=f"https://atlassian.net/browse/{t_key}",
+                    )
+                )
+
+            # Query Teamwork Graph curated endpoints (degrades gracefully on error)
+            partial_graph_error: str | None = None
+            deployment: DeploymentEvidence | None = None
+            try:
+                issue_ari = f"ari:cloud:jira:{cloud_id}:issue/{issue_id}"
+                gql_query = """
+                query ReleaseGateDeployments($id: ID!) {
+                  jiraWorkItemLinkedExternalDeployments(id: $id, first: 10) {
+                    edges {
+                      node {
+                        id
+                      }
+                    }
+                  }
+                }
+                """
+                twg_resp = await self._request_with_retry(
+                    client,
+                    "POST",
+                    twg_url,
+                    headers,
+                    {"query": gql_query, "variables": {"id": issue_ari}},
+                )
+                if twg_resp.status_code >= 400:
+                    partial_graph_error = f"Teamwork Graph returned HTTP {twg_resp.status_code}"
+            except Exception as exc:
+                logger.warning("Teamwork Graph partial read failure for %s: %s", issue_key, exc)
+                partial_graph_error = "Teamwork Graph unavailable; evaluated Jira context only."
+
+            return ReleaseEvidenceBundle(
+                release_key=issue_key,
+                release_summary=sanitize_untrusted_text(fields.get("summary", issue_key), 240).text,
+                release_url=f"https://atlassian.net/browse/{issue_key}",
+                project_key=project_key,
+                release_status=str(fields.get("status", {}).get("name", "In Progress")),
+                issue_type=str(fields.get("issuetype", {}).get("name", "Release")),
+                invoking_user=invoking_user,
+                linked_issues=linked_issues,
+                deployment=deployment,
+                partial_graph_error=partial_graph_error,
+                total_linked_count=len(linked_issues),
+            )
+
+    async def post_verdict_comment(
+        self,
+        issue_key: str,
+        adf_doc: dict[str, Any],
+        fit_ctx: FITContext | None = None,
+    ) -> str:
+        headers = self._auth_headers(fit_ctx)
+        assert fit_ctx is not None
+        cloud_id = fit_ctx.cloud_id or ""
+        jira_base = f"{fit_ctx.api_base_url.rstrip('/')}/ex/jira/{cloud_id}/rest/api/3"
+        async with httpx.AsyncClient(timeout=self._settings.atlassian_timeout_seconds) as client:
+            resp = await self._request_with_retry(
+                client,
+                "POST",
+                f"{jira_base}/issue/{issue_key}/comment",
+                headers,
+                {"body": adf_doc},
+            )
+            resp.raise_for_status()
+            return str(resp.json().get("id", ""))
+
+    async def create_follow_up_issue(
+        self,
+        release_key: str,
+        project_key: str,
+        action: FollowUpAction,
+        fit_ctx: FITContext | None = None,
+    ) -> tuple[str, str]:
+        headers = self._auth_headers(fit_ctx)
+        assert fit_ctx is not None
+        cloud_id = fit_ctx.cloud_id or ""
+        jira_base = f"{fit_ctx.api_base_url.rstrip('/')}/ex/jira/{cloud_id}/rest/api/3"
+        payload: dict[str, Any] = {
+            "fields": {
+                "project": {"key": project_key},
+                "summary": f"[{release_key}] {action.title}",
+                "issuetype": {"name": "Task"},
+            }
+        }
+        if action.owner_account_id:
+            payload["fields"]["assignee"] = {"accountId": action.owner_account_id}
+
+        async with httpx.AsyncClient(timeout=self._settings.atlassian_timeout_seconds) as client:
+            resp = await self._request_with_retry(
+                client, "POST", f"{jira_base}/issue", headers, payload
+            )
+            resp.raise_for_status()
+            created = resp.json()
+            key = str(created.get("key", ""))
+            return key, f"https://atlassian.net/browse/{key}"
