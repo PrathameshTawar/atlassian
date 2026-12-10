@@ -32,6 +32,7 @@ class PolicyEvaluation:
     checks: list[EvidenceCheckRow]
     proposed_actions: list[FollowUpAction]
     open_blocker_keys: list[str]
+    active_finding_keys: list[str]
     warnings: list[str]
     checked_counts: dict[str, int]
     retrieved_evidence: dict[str, str]
@@ -104,6 +105,7 @@ def evaluate_release_policy(
     proposed_actions: list[FollowUpAction] = []
     warnings: list[str] = []
     open_blocker_keys: list[str] = []
+    active_finding_keys: list[str] = []
 
     release_ev_id = f"jira:{bundle.release_key}"
     retrieved_evidence: dict[str, str] = {release_ev_id: bundle.release_url}
@@ -181,6 +183,10 @@ def evaluate_release_policy(
         )
     elif len(open_high_bugs) >= settings.high_bug_risky_threshold or recent_sev2_incidents:
         rule3_risky = True
+        for hb in open_high_bugs:
+            active_finding_keys.append(hb.key)
+        for s2 in recent_sev2_incidents:
+            active_finding_keys.append(s2.key)
         if len(open_high_bugs) >= settings.high_bug_risky_threshold:
             lead = open_high_bugs[0]
             keys_str = ", ".join(b.key for b in open_high_bugs[:3])
@@ -230,6 +236,7 @@ def evaluate_release_policy(
             what_would_change.append(f"Verify mitigation on Sev2 incident {s2.key}")
     elif bundle.total_linked_count == 0:
         rule2_insufficient = True
+        active_finding_keys.append("missing-linked-issues")
         checks.append(
             EvidenceCheckRow(
                 check="Jira Blockers & Incidents",
@@ -275,6 +282,7 @@ def evaluate_release_policy(
     # --- 2. Eval Report Check (Confluence table or Graph connector) ---
     if bundle.ai_eval is None:
         rule2_insufficient = True
+        active_finding_keys.append("missing-eval-report")
         checks.append(
             EvidenceCheckRow(
                 check="Eval Report",
@@ -347,6 +355,7 @@ def evaluate_release_policy(
             what_would_change.append(f"Re-run eval to pass all metric thresholds on {bundle.ai_eval.title}")
         elif eval_age_days > settings.eval_stale_days:
             rule3_risky = True
+            active_finding_keys.append(bundle.ai_eval.external_id)
             checks.append(
                 EvidenceCheckRow(
                     check="Eval Report",
@@ -389,6 +398,7 @@ def evaluate_release_policy(
         rb_age = max(0, (current_time - rb_updated).days)
         if bundle.runbook.archived or rb_age > settings.runbook_stale_days:
             rule3_risky = True
+            active_finding_keys.append(f"runbook:{bundle.runbook.page_id}")
             detail = "Archived runbook" if bundle.runbook.archived else f"Stale runbook ({rb_age}d old)"
             checks.append(
                 EvidenceCheckRow(
@@ -459,6 +469,7 @@ def evaluate_release_policy(
             what_would_change.append(f"Fix failed deployment {bundle.deployment.display_name}")
         elif bundle.deployment.state == "in_progress":
             rule3_risky = True
+            active_finding_keys.append(bundle.deployment.external_id)
             checks.append(
                 EvidenceCheckRow(
                     check="Staging Deployment (Graph)",
@@ -587,6 +598,7 @@ def evaluate_release_policy(
         checks=checks,
         proposed_actions=proposed_actions,
         open_blocker_keys=sorted(set(open_blocker_keys)),
+        active_finding_keys=sorted(set(open_blocker_keys) | set(active_finding_keys)),
         warnings=warnings,
         checked_counts={
             "issues": bundle.total_linked_count + len(bundle.graph_incidents),
