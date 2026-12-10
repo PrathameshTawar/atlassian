@@ -4,34 +4,24 @@
 
 ---
 
-## Day 1 — Thu Dec 10, 2026 (Setup & Spike A)
+## Day 1 — Thu Dec 10, 2026 (Setup & Spike A Baseline)
+- **Toolchain Verified:** Node `v24.21.0`, npm `12.2.0`, `@forge/cli 14.2.0`, `cloudflared 2026.12.0`, `secretspec 0.21.0`, `yq 4.54.3` (`npm run tools:check` passing).
+- **Starter Repo (`_spikes/explore-forge-remote-agent`):** Built and passed **64/64 tests** locally (using Git Bash `--script-shell` on Windows).
+- **Manifest & Payload Learnings:** Placed `streaming` under `protocols.agent2Agent.jsonRpcTransport` in `forge-app/manifest.yml` and supported `data.invocationContext.workItem` + `$case` parts in `backend/app/models/a2a.py`.
 
-### Environment & Toolchain Check
-- **Node.js:** `v24.21.0` (`npm 12.2.0`) — meets Node 24 requirement.
-- **Python Backend:** `Python 3.14.7`, FastAPI remote service + 25 offline pytest checks (`30/30` labeled benchmark, `0/14` false GO) and `scripts/smoke_check.ps1` passing locally.
-- **Missing Day 1 CLIs:** Installed and verified via `npm run tools:check`: `@forge/cli 14.2.0`, `cloudflared 2026.12.0`, `yq 4.54.3`, `secretspec 0.21.0`.
-- **Starter Repo (`_spikes/explore-forge-remote-agent`):** Cloned and verified `npm install --allow-git=all` (using Git Bash `--script-shell` on Windows), `npm run tools:check`, `npm run build`, and `npm test` (**64/64 passed**).
-- **Verified Manifest & A2A Payload Findings:**
-  - `jsonRpcTransport.streaming` belongs inside `protocols.agent2Agent.jsonRpcTransport` (fixed in `forge-app/manifest.yml`).
-  - Real Jira invocations deliver an A2A `data` part with `invocationContext.workItem` (`id`, `fields`, `restricted`), `comment`, `tenantId`, and untrusted `userAccountId` (use FIT identity in production).
-- **Forge MCP Server URL:** `https://mcp.atlassian.com/v1/forge/mcp`.
-- **Atlassian Cloud Dev Site & Devpost:** Pending user registration (`codegeist2026.devpost.com` and `go.atlassian.com/cloud-dev`) and interactive `forge login`.
+## Day 2 — Idempotent Seeding & Rovo-Off Fallback
+- **Seeders (`forge-app/src/resolvers/demoSeeder.ts`, `scripts/seed_atlassian_site.py`):** Implemented idempotent label-checked seeding for the 4 core releases (`2.3 Clean`, `2.4 Risky`, `2.5 Blocked`, `2.6 No Eval`) + `INC-77` + Confluence HTML eval tables, plus CLI fixture checks for the 30-release labeled benchmark.
+- **Rovo Fallback (`forge-app/src/frontend/projectPage.tsx`):** Added clear Rovo-off notice and direct `evaluateFallback` (`invokeRemote`) trigger so sites without Rovo agent assignment can still test the full FIT-authenticated verdict flow.
+- **Spikes A / B / C (Live Site):** Remain `PENDING` until user executes `forge login`, creates a `go.atlassian.com/cloud-dev` site, and supplies `FORGE_SITE` / `GEMINI_API_KEY`.
 
-### Spike Status
+## Days 3–4 — Verdict Rules v1, Confluence Eval Parser & Live Reads
+- **Verdict Rules v1 (`backend/app/engine/rules.py`):** First-match-wins deterministic ordering (`NO-GO` -> `INSUFFICIENT EVIDENCE` -> `RISKY` -> `GO`) with configurable thresholds (`high_bug_risky_threshold=2`, `incident_window_hours=72`, `eval_stale_days=14`, `runbook_stale_days=90`). Context-only incidents (`> 72h`, e.g., `INC-77` resolved 6 days ago) are cited without altering verdict class.
+- **Confluence Eval Parser (`backend/app/clients/confluence_parser.py`):** Pure-stdlib HTML table parser extracting `(metric, value, threshold, date)` deterministically in code (`LiveAtlassianProvider` fetches Jira `remotelink` Confluence pages + Epic `parent` children via `x-forge-oauth-user`).
 
-| Spike | Target | Status | Decision / Fallback |
-| :--- | :--- | :--- | :--- |
-| **A** | `atlassian-labs/explore-forge-remote-agent` Simulator assigned in Jira | `PENDING` | Fallback: `rovo:agent` + actions |
-| **B** | Stub `graph:connector` (`write:object:jira`, `read:object:jira`, `delete:object:jira`) | `PENDING` | Fallback: skip connector write; graph reads alone qualify |
-| **C** | Curated/persisted Teamwork Graph query from remote (`forge-twg-remote-example`) | `PENDING` | Fallback: two-hop path (`epic > Confluence page > incident`) |
+## Days 5–6 — Citation Validator, Rate Limiting & 7-Day Minimization
+- **Citation Validator (`backend/app/engine/citation_validator.py`):** Drops any reason whose `evidence_id` or URL is not in the retrieved evidence map (`0` uncited claims).
+- **Data Minimization & Crash Recovery (`backend/app/storage/task_store.py`, `backend/app/security/rate_limit.py`):** Added sliding-window per-site (`cloudId`) rate limiting, startup recovery for abandoned `TASK_STATE_WORKING` tasks, and 7-day `result_json` payload purging while preserving task state and `evidence_ids`.
 
-### Backlog Queued for Upcoming Days (No Day-1 Scope Creep)
-- **Day 3 (`Verdict Rules v1` alignment in `backend/app/engine/rules.py` & `backend/app/models/a2a.py`):**
-  1. Parse Jira `data.invocationContext.workItem` (`id`, `fields`, `restricted`) and `content.$case` parts from A2A payloads (always trusting FIT identity over `userAccountId`).
-  2. Enforce `Sev1 incident opened in last 72h -> NO-GO` and `Sev2 incident opened in last 72h -> RISKY`.
-  3. Require `>= 2 open High bugs` (rather than `>= 1`) for `RISKY` while keeping context items older than `72h` (e.g., `INC-77` resolved `6` days ago) cited without overriding the verdict class.
-  4. Add unit tests for the exact 4 seed releases (`2.3 Clean` with 8 Done issues, `2.4 Risky` with 2 open High bugs + 16d eval + `INC-77`, `2.5 Blocked`, `2.6 No eval`).
-- **Day 4 (`Confluence Eval Table Parser` in `backend/app/clients/atlassian.py`):**
-  - Parse Jira remote links + Confluence page table (`metric, value, threshold, date`) deterministically in code.
-- **Day 6 (`Data Minimization` in `backend/app/storage/task_store.py`):**
-  - Purge stored full text after 7 days while retaining task state and evidence IDs, and add per-site rate limiting.
+## Days 7–10 — Eval Suite, 1080p Card Polish & Submission Docs
+- **Eval Runner (`backend/evals/behaviors_118.json`, `scripts/run_evals.py`):** Tracks automated P0/P1 checks against the 118-behavior spreadsheet and emits `docs/eval_status_report.md`.
+- **Devpost Draft (`docs/DEVPOST_SUBMISSION.md`):** Prepared Section 6 submission copy, bonus tag write-ups, and data-handling statement. `rovo:mcp` remains deferred per Section 5 Cut Order.
