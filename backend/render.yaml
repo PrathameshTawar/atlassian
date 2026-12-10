@@ -21,6 +21,16 @@ services:
         value: gemini-2.5-flash
       - key: SQLITE_DB_PATH
         value: /data/release_gate.db
+      - key: AUTO_CREATE_FOLLOWUPS
+        value: "false"
+      - key: PER_SITE_RATE_LIMIT_PER_MINUTE
+        value: "60"
+      - key: DATA_RETENTION_DAYS
+        value: "7"
+      - key: DAILY_SPEND_CAP_USD
+        value: "5.0"
+      - key: KILL_SWITCH
+        value: "false"
       - key: FORGE_APP_ID
         sync: false
       - key: GEMINI_API_KEY
