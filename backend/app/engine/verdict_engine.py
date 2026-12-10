@@ -16,9 +16,11 @@ from pydantic import ValidationError
 from app.clients.adf_builder import build_verdict_adf
 from app.clients.atlassian import AtlassianProvider
 from app.config import Settings
+from app.engine.citation_validator import validate_reason_citations
 from app.engine.rules import PolicyEvaluation, evaluate_release_policy
 from app.models.verdict import FollowUpAction, ReleaseGateVerdict, VerdictNarrative
 from app.security.fit_auth import FITContext
+from app.security.rate_limit import SiteRateLimiter
 from app.storage.task_store import TaskStore
 
 logger = logging.getLogger("release_gate.engine")
@@ -49,17 +51,17 @@ def _deterministic_narrative(release_key: str, policy: PolicyEvaluation) -> Verd
         )
     elif policy.verdict == "INSUFFICIENT EVIDENCE":
         summary = (
-            f"Cannot verify readiness for {release_key} because required evaluation or deployment evidence is missing. "
+            f"Cannot verify readiness for {release_key} because required evaluation, issue, or graph evidence is missing. "
             f"Link the missing evidence and re-run instead of guessing."
         )
     elif policy.verdict == "RISKY":
         summary = (
-            f"{release_key} has no P0 blockers, but cited risks or graph-linked history need review. "
+            f"{release_key} has no NO-GO blockers, but cited risks or stale eval data need review. "
             f"Verify the warnings below before proceeding."
         )
     else:
         summary = (
-            f"{release_key} passed all visible Jira, Confluence runbook, deployment, and AI eval checks. "
+            f"{release_key} passed all visible Jira, eval report, and Teamwork Graph checks. "
             f"Recommended ready to ship."
         )
 
@@ -96,7 +98,7 @@ def _build_change_note(
 
 
 class VerdictEngine:
-    """Deterministic policy gates paired with bounded Gemini narration and zero uncited claims."""
+    """Deterministic policy gates paired with citation validation, rate limits, and bounded Gemini narration."""
 
     def __init__(
         self,
@@ -104,11 +106,13 @@ class VerdictEngine:
         provider: AtlassianProvider,
         store: TaskStore,
         gemini_client: Any | None = None,
+        rate_limiter: SiteRateLimiter | None = None,
     ) -> None:
         self._settings = settings
         self._provider = provider
         self._store = store
         self._gemini_client = gemini_client
+        self._rate_limiter = rate_limiter or SiteRateLimiter(settings.per_site_rate_limit_per_minute)
 
     def _get_gemini_client(self) -> Any:
         if self._gemini_client is not None:
@@ -133,6 +137,7 @@ class VerdictEngine:
             "confidence": policy.confidence,
             "reasons": [
                 {
+                    "evidence_id": r.evidence_id,
                     "summary": r.summary,
                     "cited_label": r.cited_label,
                     "found_via_graph": r.found_via_graph,
@@ -207,6 +212,9 @@ class VerdictEngine:
                 detail="Release Gate is temporarily paused via maintenance kill switch.",
             )
 
+        site_key = (fit_ctx.cloud_id if fit_ctx and fit_ctx.cloud_id else "default")
+        self._rate_limiter.check_rate_limit(site_key)
+
         if self._store.get_today_spend() >= self._settings.daily_spend_cap_usd:
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -220,9 +228,15 @@ class VerdictEngine:
         )
 
         policy = evaluate_release_policy(bundle=bundle, settings=self._settings)
+        citation_check = validate_reason_citations(policy.reasons, policy.retrieved_evidence)
+        validated_reasons = citation_check.valid_reasons
+        if citation_check.dropped_count > 0:
+            policy.warnings.append(
+                f"Dropped {citation_check.dropped_count} unverified claim(s) not backed by retrieved evidence."
+            )
+
         narrative, model_used = await self._synthesize_narrative(issue_key, policy)
 
-        # Comment-only by default ("people decide"); subtasks only created when explicitly opted in.
         should_create_tasks = (
             self._settings.auto_create_followups
             if create_follow_up_tasks is None
@@ -285,8 +299,8 @@ class VerdictEngine:
             f"Only sanitized metadata left Atlassian."
         )
         top_reason_snippet = (
-            "; ".join(r.cited_label for r in policy.reasons[:3])
-            if policy.reasons
+            "; ".join(r.cited_label for r in validated_reasons[:3])
+            if validated_reasons
             else "All checks clear"
         )
         slack_copy_line = (
@@ -297,6 +311,7 @@ class VerdictEngine:
         audit_id = f"rg-{uuid.uuid4().hex[:10]}"
         evaluated_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
         latency_ms = max(1, int((time.perf_counter() - started) * 1000))
+        retrieved_ids = sorted(policy.retrieved_evidence.keys())
 
         verdict = ReleaseGateVerdict(
             audit_id=audit_id,
@@ -310,12 +325,13 @@ class VerdictEngine:
             change_note=change_note,
             headline=headline,
             executive_summary=narrative.executive_summary,
-            reasons=policy.reasons,
+            reasons=validated_reasons,
             what_would_change=narrative.what_would_change,
             checks=policy.checks,
             follow_up_actions=final_actions,
             next_steps=narrative.what_would_change,
             warnings=policy.warnings,
+            retrieved_evidence_ids=retrieved_ids,
             checked_counts=counts,
             trust_note=trust_note,
             slack_copy_line=slack_copy_line,
