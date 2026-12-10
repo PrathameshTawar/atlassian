@@ -8,7 +8,9 @@ import httpx
 from tests.conftest import make_async_client, sign_fit_token
 
 
-async def test_a2a_rel_101_nogo_creates_followup_and_posts_adf(client: httpx.AsyncClient, rsa_keypair) -> None:
+async def test_a2a_rel_101_nogo_comment_only_default_and_adf_card(
+    client: httpx.AsyncClient, rsa_keypair
+) -> None:
     private_key, _ = rsa_keypair
     fit = sign_fit_token(private_key, principal="release-mgr")
 
@@ -36,16 +38,19 @@ async def test_a2a_rel_101_nogo_creates_followup_and_posts_adf(client: httpx.Asy
     verdict = result["artifacts"][0]["parts"][0]["data"]
 
     assert verdict["verdict"] == "NO-GO"
-    assert len(verdict["follow_up_actions"]) == 2
-    assert verdict["follow_up_actions"][0]["owner"] == "Alice Chen"
-    assert verdict["follow_up_actions"][0]["reused_existing"] is False
+    assert verdict["confidence"] == "high"
+    # Comment-only non-mutating default ("people decide")
+    assert verdict["follow_up_actions"] == []
+    assert 1 <= len(verdict["reasons"]) <= 5
+    assert all(r["cited_url"] for r in verdict["reasons"])
+    assert verdict["what_would_change"]
+    assert "Copy for Slack:" in verdict["slack_copy_line"]
+    assert "Checked " in verdict["trust_note"]
 
-    # Proves Teamwork Graph AI Eval failure was flagged despite not being in Jira description
     check_names = {c["check"]: c for c in verdict["checks"]}
-    assert check_names["AI Eval Gate (Graph)"]["status"] == "FAIL"
-    assert "72%" in check_names["AI Eval Gate (Graph)"]["detail"]
+    assert check_names["AI Eval Gate"]["status"] == "FAIL"
+    assert "72%" in check_names["AI Eval Gate"]["detail"]
 
-    # ADF Evidence Card structure check
     adf = verdict["adf_comment"]
     assert adf["type"] == "doc"
     node_types = [node["type"] for node in adf["content"]]
@@ -53,13 +58,32 @@ async def test_a2a_rel_101_nogo_creates_followup_and_posts_adf(client: httpx.Asy
     assert "table" in node_types
     assert "bulletList" in node_types
 
-    # Idempotent re-run must reuse follow-up tasks instead of duplicating
-    resp2 = await client.post("/a2a/json-rpc", headers={"Authorization": f"Bearer {fit}"}, json=rpc_payload)
-    verdict2 = resp2.json()["result"]["artifacts"][0]["parts"][0]["data"]
-    assert all(action["reused_existing"] is True for action in verdict2["follow_up_actions"])
+
+async def test_opt_in_followups_idempotent_on_rerun(client: httpx.AsyncClient, rsa_keypair) -> None:
+    private_key, _ = rsa_keypair
+    fit = sign_fit_token(private_key, principal="release-mgr")
+
+    r1 = await client.post(
+        "/api/v1/evaluate",
+        headers={"Authorization": f"Bearer {fit}"},
+        json={"issue_key": "REL-101", "create_follow_up_tasks": True},
+    )
+    assert r1.status_code == 200
+    v1 = r1.json()
+    assert len(v1["follow_up_actions"]) == 2
+    assert v1["follow_up_actions"][0]["owner"] == "Alice Chen"
+    assert v1["follow_up_actions"][0]["reused_existing"] is False
+
+    r2 = await client.post(
+        "/api/v1/evaluate",
+        headers={"Authorization": f"Bearer {fit}"},
+        json={"issue_key": "REL-101", "create_follow_up_tasks": True},
+    )
+    v2 = r2.json()
+    assert all(action["reused_existing"] is True for action in v2["follow_up_actions"])
     assert (
-        verdict2["follow_up_actions"][0]["created_issue_key"]
-        == verdict["follow_up_actions"][0]["created_issue_key"]
+        v2["follow_up_actions"][0]["created_issue_key"]
+        == v1["follow_up_actions"][0]["created_issue_key"]
     )
 
 
@@ -82,18 +106,12 @@ async def test_task_persists_across_app_restart(app_factory, tmp_path, rsa_keypa
         )
         task_id = r1.json()["result"]["id"]
 
-    # New FastAPI instance pointing at same SQLite file simulates container restart
     app2 = app_factory(sqlite_db_path=db_path)
     async with make_async_client(app2) as c2:
         r2 = await c2.post(
             "/a2a/json-rpc",
             headers={"Authorization": f"Bearer {fit}"},
-            json={
-                "jsonrpc": "2.0",
-                "id": 11,
-                "method": "GetTask",
-                "params": {"id": task_id},
-            },
+            json={"jsonrpc": "2.0", "id": 11, "method": "GetTask", "params": {"id": task_id}},
         )
         assert r2.status_code == 200
         res2 = r2.json()["result"]
@@ -101,32 +119,38 @@ async def test_task_persists_across_app_restart(app_factory, tmp_path, rsa_keypa
         assert res2["artifacts"][0]["parts"][0]["data"]["verdict"] == "GO"
 
 
-async def test_flip_to_green_and_clean_vs_sparse_vs_stale_releases(
+async def test_four_verdict_classes_graph_catch_and_flip_change_note(
     client: httpx.AsyncClient, rsa_keypair
 ) -> None:
     private_key, _ = rsa_keypair
     fit = sign_fit_token(private_key)
     headers = {"Authorization": f"Bearer {fit}"}
 
-    # REL-102 -> GO with zero follow-up tasks
+    # 1. REL-102 -> GO (high confidence)
     r_go = await client.post("/api/v1/evaluate", headers=headers, json={"issue_key": "REL-102"})
     assert r_go.status_code == 200
     assert r_go.json()["verdict"] == "GO"
-    assert r_go.json()["follow_up_actions"] == []
+    assert r_go.json()["confidence"] == "high"
 
-    # REL-103 -> RISKY (missing evidence)
-    r_sparse = await client.post("/api/v1/evaluate", headers=headers, json={"issue_key": "REL-103"})
-    assert r_sparse.status_code == 200
-    assert r_sparse.json()["verdict"] == "RISKY"
+    # 2. REL-103 -> INSUFFICIENT EVIDENCE (low confidence; refuses to guess)
+    r_insuf = await client.post("/api/v1/evaluate", headers=headers, json={"issue_key": "REL-103"})
+    assert r_insuf.status_code == 200
+    assert r_insuf.json()["verdict"] == "INSUFFICIENT EVIDENCE"
+    assert r_insuf.json()["confidence"] == "low"
 
-    # REL-104 -> RISKY (stale runbook > 90 days + P2 bug)
-    r_stale = await client.post("/api/v1/evaluate", headers=headers, json={"issue_key": "REL-104"})
-    assert r_stale.status_code == 200
-    assert r_stale.json()["verdict"] == "RISKY"
-    stale_check = next(c for c in r_stale.json()["checks"] if c["check"] == "Confluence Runbook")
-    assert stale_check["status"] == "WARN"
+    # 3. REL-204 -> RISKY with Teamwork Graph incident INC-77 tagged [found via Teamwork Graph]
+    r_graph = await client.post("/api/v1/evaluate", headers=headers, json={"issue_key": "REL-204"})
+    assert r_graph.status_code == 200
+    g_body = r_graph.json()
+    assert g_body["verdict"] == "RISKY"
+    assert g_body["confidence"] == "medium"
+    assert any(r["found_via_graph"] and "INC-77" in r["cited_label"] for r in g_body["reasons"])
+    assert "[found via Teamwork Graph]" in json.dumps(g_body["adf_comment"])
 
-    # Flip-to-Green on REL-101: resolve PAY-412 + raise AI eval pass rate to 95%
+    # 4. Flip-to-Green on REL-101 with explicit Change Note
+    r_first = await client.post("/api/v1/evaluate", headers=headers, json={"issue_key": "REL-101"})
+    assert r_first.json()["verdict"] == "NO-GO"
+
     await client.post(
         "/api/v1/demo/seed",
         headers=headers,
@@ -140,7 +164,11 @@ async def test_flip_to_green_and_clean_vs_sparse_vs_stale_releases(
 
     r_flipped = await client.post("/api/v1/evaluate", headers=headers, json={"issue_key": "REL-101"})
     assert r_flipped.status_code == 200
-    assert r_flipped.json()["verdict"] == "GO"
+    flipped = r_flipped.json()
+    assert flipped["verdict"] == "GO"
+    assert flipped["previous_verdict"] == "NO-GO"
+    assert "NO-GO -> GO" in (flipped["change_note"] or "")
+    assert "PAY-412" in (flipped["change_note"] or "")
 
 
 async def test_override_waiver_recorded_without_hiding_nogo(app_factory, rsa_keypair) -> None:
@@ -183,8 +211,7 @@ async def test_gemini_structured_output_repair_and_hallucination_guard(app_facto
                             "As an AI, REL-102 passed all checks alongside fake key FAKE-999. "
                             "Second sentence confirms deploy green. Third sentence must be trimmed."
                         ),
-                        "blocker_reasons": [],
-                        "next_steps": ["Proceed with rollout on REL-102."],
+                        "what_would_change": ["Proceed with rollout on REL-102."],
                     }
                 )
             )
