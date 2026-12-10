@@ -12,7 +12,10 @@ import httpx
 from fastapi import HTTPException, status
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
-from app.clients.confluence_parser import parse_confluence_eval_table
+from app.clients.confluence_parser import (
+    extract_jira_keys_from_confluence_storage,
+    parse_confluence_eval_table,
+)
 from app.config import Settings
 from app.models.evidence import (
     AIEvalEvidence,
@@ -433,6 +436,61 @@ def _extract_site_base_url(self_url: str | None) -> str:
     return "https://atlassian.net"
 
 
+def _extract_graphql_nodes(connection: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """Extract node dicts from either GraphQL `nodes` or `edges { node }` connection shapes."""
+    if not isinstance(connection, dict):
+        return []
+    nodes = connection.get("nodes")
+    if isinstance(nodes, list):
+        return [n for n in nodes if isinstance(n, dict)]
+    edges = connection.get("edges")
+    if isinstance(edges, list):
+        return [
+            e["node"]
+            for e in edges
+            if isinstance(e, dict) and isinstance(e.get("node"), dict)
+        ]
+    return []
+
+
+def _parse_iso_dt(raw: Any) -> datetime | None:
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        dt = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+        return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def _build_live_issue_evidence(
+    raw_item: dict[str, Any],
+    site_base_url: str,
+    *,
+    from_teamwork_graph: bool = False,
+    force_incident: bool = False,
+) -> JiraIssueEvidence | None:
+    t_key = str(raw_item.get("key", "")).strip()
+    if not t_key:
+        return None
+    t_fields = raw_item.get("fields", {})
+    summary_clean = sanitize_untrusted_text(t_fields.get("summary", ""), 240).text
+    raw_type = str(t_fields.get("issuetype", {}).get("name", "Task"))
+    issue_type = "Incident" if (force_incident or raw_type.lower() == "incident") else raw_type
+    return JiraIssueEvidence(
+        key=t_key,
+        summary=summary_clean,
+        issue_type=issue_type,
+        priority=str(t_fields.get("priority", {}).get("name", "Medium")),
+        status=str(t_fields.get("status", {}).get("name", "Open")),
+        created_at=_parse_iso_dt(t_fields.get("created")),
+        updated_at=_parse_iso_dt(t_fields.get("updated")),
+        from_teamwork_graph=from_teamwork_graph,
+        source="teamwork_graph" if from_teamwork_graph else "jira",
+        url=f"{site_base_url}/browse/{t_key}",
+    )
+
+
 class LiveAtlassianProvider(AtlassianProvider):
     """User-scoped live Jira, Confluence eval page, and Teamwork Graph provider."""
 
@@ -518,27 +576,22 @@ class LiveAtlassianProvider(AtlassianProvider):
 
             seen_keys: set[str] = {resolved_key}
             linked_issues: list[JiraIssueEvidence] = []
+            graph_incidents: list[JiraIssueEvidence] = []
+            omitted_restricted_count = 0
+            injection_detected = False
+
+            summary_san = sanitize_untrusted_text(fields.get("summary", resolved_key), 240)
+            injection_detected = injection_detected or summary_san.injection_detected
 
             def _append_issue_item(raw_item: dict[str, Any]) -> None:
-                t_key = str(raw_item.get("key", ""))
-                if not t_key or t_key in seen_keys:
+                ev = _build_live_issue_evidence(raw_item, site_base_url)
+                if not ev or ev.key in seen_keys:
                     return
-                seen_keys.add(t_key)
-                t_fields = raw_item.get("fields", {})
-                created_raw = t_fields.get("created")
-                updated_raw = t_fields.get("updated")
-                linked_issues.append(
-                    JiraIssueEvidence(
-                        key=t_key,
-                        summary=sanitize_untrusted_text(t_fields.get("summary", ""), 240).text,
-                        issue_type=str(t_fields.get("issuetype", {}).get("name", "Task")),
-                        priority=str(t_fields.get("priority", {}).get("name", "Medium")),
-                        status=str(t_fields.get("status", {}).get("name", "Open")),
-                        created_at=datetime.fromisoformat(created_raw) if created_raw else None,
-                        updated_at=datetime.fromisoformat(updated_raw) if updated_raw else None,
-                        url=f"{site_base_url}/browse/{t_key}",
-                    )
-                )
+                seen_keys.add(ev.key)
+                if sanitize_untrusted_text(raw_item.get("fields", {}).get("summary", ""), 240).injection_detected:
+                    nonlocal injection_detected
+                    injection_detected = True
+                linked_issues.append(ev)
 
             for link in fields.get("issuelinks", [])[: self._settings.max_issues_in_context]:
                 target = link.get("outwardIssue") or link.get("inwardIssue")
@@ -565,6 +618,7 @@ class LiveAtlassianProvider(AtlassianProvider):
             pages_checked = 0
             ai_eval: AIEvalEvidence | None = None
             runbook: ConfluenceRunbookEvidence | None = None
+            two_hop_candidate_keys: list[str] = []
             remotelink_resp = await self._request_with_retry(
                 client, "GET", f"{jira_base}/issue/{resolved_key}/remotelink", headers
             )
@@ -583,20 +637,37 @@ class LiveAtlassianProvider(AtlassianProvider):
                         headers,
                         params={"body-format": "storage"},
                     )
+                    if page_resp.status_code in (401, 403):
+                        omitted_restricted_count += 1
+                        continue
                     if page_resp.status_code != 200:
                         continue
                     pages_checked += 1
                     pdata = page_resp.json()
-                    ptitle = str(pdata.get("title", obj.get("title", f"Page {page_id}")))
+                    ptitle_san = sanitize_untrusted_text(
+                        str(pdata.get("title", obj.get("title", f"Page {page_id}"))), 200
+                    )
                     storage_val = str(pdata.get("body", {}).get("storage", {}).get("value", ""))
-                    updated_str = pdata.get("version", {}).get("createdAt") or datetime.now(timezone.utc).isoformat()
-                    updated_dt = datetime.fromisoformat(updated_str.replace("Z", "+00:00"))
+                    excerpt_san = sanitize_untrusted_text(storage_val, 400)
+                    injection_detected = (
+                        injection_detected
+                        or ptitle_san.injection_detected
+                        or excerpt_san.injection_detected
+                    )
+                    updated_dt = (
+                        _parse_iso_dt(pdata.get("version", {}).get("createdAt"))
+                        or datetime.now(timezone.utc)
+                    )
                     safe_page_url = sanitize_external_url(raw_url) or f"{site_base_url}/wiki/pages/{page_id}"
+
+                    for cand_key in extract_jira_keys_from_confluence_storage(storage_val):
+                        if cand_key not in seen_keys and cand_key not in two_hop_candidate_keys:
+                            two_hop_candidate_keys.append(cand_key)
 
                     parsed_eval = parse_confluence_eval_table(
                         storage_val,
                         page_id=page_id,
-                        title=ptitle,
+                        title=ptitle_san.text,
                         url=safe_page_url,
                         updated_at=updated_dt,
                         from_teamwork_graph=False,
@@ -606,22 +677,41 @@ class LiveAtlassianProvider(AtlassianProvider):
                     elif runbook is None:
                         runbook = ConfluenceRunbookEvidence(
                             page_id=page_id,
-                            title=sanitize_untrusted_text(ptitle, 200).text,
+                            title=ptitle_san.text,
                             url=safe_page_url,
+                            source="confluence",
                             updated_at=updated_dt,
                             archived=str(pdata.get("status", "")).lower() == "archived",
-                            excerpt=sanitize_untrusted_text(storage_val, 400).text,
+                            excerpt=excerpt_san.text,
                         )
 
-            # Query Teamwork Graph curated endpoints as invoking user
+            # Query Teamwork Graph curated endpoints as invoking user (deployments)
             partial_graph_error: str | None = None
             graph_relationships_checked = 0
+            deployment: DeploymentEvidence | None = None
             try:
                 issue_ari = f"ari:cloud:jira:{cloud_id}:issue/{issue_id}"
                 gql_query = """
                 query ReleaseGateContext($id: ID!) {
                   jiraWorkItemLinkedExternalDeployments(id: $id, first: 10) {
-                    edges { node { id } }
+                    nodes {
+                      id
+                      displayName
+                      url
+                      state
+                      lastUpdated
+                      environment { category displayName }
+                    }
+                    edges {
+                      node {
+                        id
+                        displayName
+                        url
+                        state
+                        lastUpdated
+                        environment { category displayName }
+                      }
+                    }
                   }
                 }
                 """
@@ -635,32 +725,100 @@ class LiveAtlassianProvider(AtlassianProvider):
                 if twg_resp.status_code >= 400:
                     partial_graph_error = f"Teamwork Graph returned HTTP {twg_resp.status_code}"
                 else:
-                    edges = (
-                        twg_resp.json()
-                        .get("data", {})
-                        .get("jiraWorkItemLinkedExternalDeployments", {})
-                        .get("edges", [])
-                    )
-                    graph_relationships_checked += len(edges)
+                    twg_body = twg_resp.json()
+                    conn = (twg_body.get("data") or {}).get("jiraWorkItemLinkedExternalDeployments")
+                    nodes = _extract_graphql_nodes(conn)
+                    if twg_body.get("errors") and not nodes:
+                        partial_graph_error = "Teamwork Graph curated query returned errors."
+                    else:
+                        graph_relationships_checked += len(nodes)
+                        for dep_node in nodes:
+                            dep_ext_id = str(dep_node.get("id") or "").strip()
+                            if not dep_ext_id:
+                                continue
+                            raw_state = str(dep_node.get("state", "successful")).strip().lower().replace("-", "_")
+                            dep_state = (
+                                raw_state
+                                if raw_state in ("successful", "failed", "in_progress")
+                                else ("failed" if "fail" in raw_state else "successful")
+                            )
+                            raw_env = str((dep_node.get("environment") or {}).get("category", "staging")).strip().lower()
+                            dep_env = "production" if raw_env == "production" else "staging"
+                            dep_url = sanitize_external_url(str(dep_node.get("url") or "")) or f"{site_base_url}/browse/{resolved_key}"
+                            deployment = DeploymentEvidence(
+                                external_id=dep_ext_id,
+                                display_name=sanitize_untrusted_text(
+                                    str(dep_node.get("displayName") or f"{dep_env} deploy"), 140
+                                ).text,
+                                environment=dep_env,  # type: ignore[arg-type]
+                                state=dep_state,  # type: ignore[arg-type]
+                                url=dep_url,
+                                source="teamwork_graph",
+                                updated_at=_parse_iso_dt(dep_node.get("lastUpdated")) or datetime.now(timezone.utc),
+                                from_teamwork_graph=True,
+                            )
+                            break
             except Exception as exc:
                 logger.warning("Teamwork Graph partial read failure for %s: %s", resolved_key, exc)
                 partial_graph_error = "Teamwork Graph unavailable; evaluated Jira context only."
 
+            # Two-hop graph traversal fallback: Epic -> Confluence page -> Incident work item(s)
+            for cand_key in two_hop_candidate_keys[:10]:
+                if cand_key in seen_keys:
+                    continue
+                cand_resp = await self._request_with_retry(
+                    client,
+                    "GET",
+                    f"{jira_base}/issue/{cand_key}",
+                    headers,
+                    params={"fields": "summary,issuetype,priority,status,created,updated"},
+                )
+                if cand_resp.status_code in (401, 403):
+                    omitted_restricted_count += 1
+                    continue
+                if cand_resp.status_code != 200:
+                    continue
+                cand_data = cand_resp.json()
+                c_fields = cand_data.get("fields", {})
+                c_type = str(c_fields.get("issuetype", {}).get("name", "")).lower()
+                c_summary = str(c_fields.get("summary", ""))
+                is_incident = (
+                    c_type == "incident"
+                    or cand_key.upper().startswith("INC-")
+                    or "inc-" in c_summary.lower()
+                )
+                if not is_incident:
+                    continue
+                inc_ev = _build_live_issue_evidence(
+                    cand_data,
+                    site_base_url,
+                    from_teamwork_graph=True,
+                    force_incident=True,
+                )
+                if inc_ev:
+                    seen_keys.add(inc_ev.key)
+                    graph_incidents.append(inc_ev)
+                    graph_relationships_checked += 1
+
             return ReleaseEvidenceBundle(
                 release_key=resolved_key,
-                release_summary=sanitize_untrusted_text(fields.get("summary", resolved_key), 240).text,
+                release_summary=summary_san.text,
                 release_url=f"{site_base_url}/browse/{resolved_key}",
                 project_key=project_key,
                 release_status=str(fields.get("status", {}).get("name", "In Progress")),
                 issue_type=str(fields.get("issuetype", {}).get("name", "Release")),
                 invoking_user=invoking_user,
                 linked_issues=linked_issues[: self._settings.max_issues_in_context],
+                graph_incidents=graph_incidents,
                 runbook=runbook,
+                deployment=deployment,
                 ai_eval=ai_eval,
                 partial_graph_error=partial_graph_error,
+                omitted_restricted_count=omitted_restricted_count,
                 total_linked_count=len(linked_issues),
                 pages_checked=pages_checked,
                 graph_relationships_checked=graph_relationships_checked,
+                injection_detected=injection_detected,
             )
 
     async def post_verdict_comment(
