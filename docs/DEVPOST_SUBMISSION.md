@@ -39,7 +39,7 @@ Assign a Jira release epic or ticket to **`@ReleaseGate`**. Within 60 seconds, R
 
 ## Pre-Submit Verification Checklist (Days 8–10)
 
-- [x] Offline automated suite (`34/34` pytest checks, `30/30` synthetic labeled releases, `0/14` false GO, `0` uncited claims, local 20-issue latency SLOs).
+- [x] Offline automated suite (`35/35` pytest checks, `30/30` synthetic labeled releases, `0/14` false GO, `0` uncited claims, local 20-issue latency SLOs).
 - [x] `README.md`, `JUDGES.md`, `docs/BUILD_PLAN.md`, `docs/decisions.md`, `docs/eval_status_report.md`.
 - [ ] Run `forge login`, deploy stable HTTPS backend (`backend/Dockerfile` / `render.yaml` / `railway.json`), set `FORGE_APP_ID` + `GEMINI_API_KEY`.
 - [ ] Complete Day 1–2 Spikes A, B, C on `go.atlassian.com/cloud-dev` and update `docs/decisions.md`.
