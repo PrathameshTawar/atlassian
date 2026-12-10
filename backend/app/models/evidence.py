@@ -1,12 +1,26 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
+EvidenceSource = Literal["jira", "confluence", "teamwork_graph"]
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class EvalMetricRow(BaseModel):
+    metric: str
+    value: float
+    threshold: float
+    date: str | None = None
+
 
 class JiraIssueEvidence(BaseModel):
+    evidence_id: str = ""
     key: str
     summary: str
     issue_type: str = "Bug"
@@ -17,44 +31,77 @@ class JiraIssueEvidence(BaseModel):
     description: str = ""
     comments: list[str] = Field(default_factory=list)
     url: str
+    source: EvidenceSource = "jira"
+    retrieved_at: datetime = Field(default_factory=_utcnow)
+    created_at: datetime | None = None
     updated_at: datetime | None = None
     linked_keys: list[str] = Field(default_factory=list)
     from_teamwork_graph: bool = False
     allowed_users: list[str] | None = None
     restricted_project: bool = False
 
+    def model_post_init(self, __context: object) -> None:
+        if not self.evidence_id:
+            self.evidence_id = f"jira:{self.key}"
+        if self.from_teamwork_graph and self.source == "jira":
+            self.source = "teamwork_graph"
+
 
 class ConfluenceRunbookEvidence(BaseModel):
+    evidence_id: str = ""
     page_id: str
     title: str
     url: str
+    source: EvidenceSource = "confluence"
+    retrieved_at: datetime = Field(default_factory=_utcnow)
     updated_at: datetime
     archived: bool = False
     excerpt: str = ""
     from_teamwork_graph: bool = False
     allowed_users: list[str] | None = None
 
+    def model_post_init(self, __context: object) -> None:
+        if not self.evidence_id:
+            self.evidence_id = f"confluence:{self.page_id}"
+
 
 class DeploymentEvidence(BaseModel):
+    evidence_id: str = ""
     external_id: str
     display_name: str
     environment: Literal["staging", "production"] = "staging"
     state: Literal["successful", "failed", "in_progress"] = "successful"
     url: str
+    source: EvidenceSource = "teamwork_graph"
+    retrieved_at: datetime = Field(default_factory=_utcnow)
     updated_at: datetime
     from_teamwork_graph: bool = True
 
+    def model_post_init(self, __context: object) -> None:
+        if not self.evidence_id:
+            self.evidence_id = f"deploy:{self.external_id}"
+
 
 class AIEvalEvidence(BaseModel):
+    evidence_id: str = ""
     external_id: str
     title: str
     pass_rate: float
     safety_pass_rate: float = 100.0
+    metrics: list[EvalMetricRow] = Field(default_factory=list)
     source_type: Literal["confluence_page", "graph_connector"] = "confluence_page"
+    source: EvidenceSource = "confluence"
     url: str
+    retrieved_at: datetime = Field(default_factory=_utcnow)
     updated_at: datetime
     from_teamwork_graph: bool = True
     allowed_users: list[str] | None = None
+
+    def model_post_init(self, __context: object) -> None:
+        if not self.evidence_id:
+            self.evidence_id = f"eval:{self.external_id}"
+        if self.source_type == "graph_connector":
+            self.source = "teamwork_graph"
 
 
 class OverrideRecord(BaseModel):
