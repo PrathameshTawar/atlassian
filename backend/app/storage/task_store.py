@@ -9,7 +9,7 @@ from typing import Any
 
 
 class TaskStore:
-    """Thread-safe persistent SQLite store for A2A tasks, follow-up idempotency, and spend caps."""
+    """Thread-safe persistent SQLite store for A2A tasks, release verdict history, follow-ups, and spend caps."""
 
     def __init__(self, db_path: str) -> None:
         self._db_path = db_path
@@ -32,6 +32,16 @@ class TaskStore:
                     result_json TEXT,
                     error_message TEXT,
                     created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS release_history (
+                    release_key TEXT PRIMARY KEY,
+                    last_verdict TEXT NOT NULL,
+                    open_blockers_json TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 )
                 """
@@ -119,6 +129,40 @@ class TaskStore:
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
         }
+
+    def get_last_release_state(self, release_key: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM release_history WHERE release_key = ?", (release_key,)
+            ).fetchone()
+        if not row:
+            return None
+        return {
+            "release_key": row["release_key"],
+            "last_verdict": row["last_verdict"],
+            "open_blockers": json.loads(row["open_blockers_json"]),
+            "updated_at": row["updated_at"],
+        }
+
+    def record_release_state(
+        self,
+        release_key: str,
+        verdict: str,
+        open_blockers: list[str],
+    ) -> None:
+        now = datetime.now(timezone.utc).isoformat()
+        with self._lock, self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO release_history (release_key, last_verdict, open_blockers_json, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(release_key) DO UPDATE SET
+                    last_verdict = excluded.last_verdict,
+                    open_blockers_json = excluded.open_blockers_json,
+                    updated_at = excluded.updated_at
+                """,
+                (release_key, verdict, json.dumps(open_blockers), now),
+            )
 
     def get_follow_up(self, release_key: str, blocker_id: str) -> dict[str, str] | None:
         with self._lock:
