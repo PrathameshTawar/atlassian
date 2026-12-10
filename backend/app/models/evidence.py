@@ -17,7 +17,9 @@ class JiraIssueEvidence(BaseModel):
     description: str = ""
     comments: list[str] = Field(default_factory=list)
     url: str
+    updated_at: datetime | None = None
     linked_keys: list[str] = Field(default_factory=list)
+    from_teamwork_graph: bool = False
     allowed_users: list[str] | None = None
     restricted_project: bool = False
 
@@ -29,6 +31,7 @@ class ConfluenceRunbookEvidence(BaseModel):
     updated_at: datetime
     archived: bool = False
     excerpt: str = ""
+    from_teamwork_graph: bool = False
     allowed_users: list[str] | None = None
 
 
@@ -39,15 +42,18 @@ class DeploymentEvidence(BaseModel):
     state: Literal["successful", "failed", "in_progress"] = "successful"
     url: str
     updated_at: datetime
+    from_teamwork_graph: bool = True
 
 
 class AIEvalEvidence(BaseModel):
     external_id: str
     title: str
     pass_rate: float
-    safety_pass_rate: float
+    safety_pass_rate: float = 100.0
+    source_type: Literal["confluence_page", "graph_connector"] = "confluence_page"
     url: str
     updated_at: datetime
+    from_teamwork_graph: bool = True
     allowed_users: list[str] | None = None
 
 
@@ -68,6 +74,7 @@ class ReleaseEvidenceBundle(BaseModel):
     comments: list[str] = Field(default_factory=list)
     invoking_user: str
     linked_issues: list[JiraIssueEvidence] = Field(default_factory=list)
+    graph_incidents: list[JiraIssueEvidence] = Field(default_factory=list)
     runbook: ConfluenceRunbookEvidence | None = None
     deployment: DeploymentEvidence | None = None
     ai_eval: AIEvalEvidence | None = None
@@ -76,4 +83,6 @@ class ReleaseEvidenceBundle(BaseModel):
     omitted_restricted_count: int = 0
     total_linked_count: int = 0
     truncated_issues_count: int = 0
+    pages_checked: int = 0
+    graph_relationships_checked: int = 0
     injection_detected: bool = False
