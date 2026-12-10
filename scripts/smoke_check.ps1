@@ -28,6 +28,13 @@ function Assert-EndpointSmoke {
     }
     Write-Host "[PASS] GET /health -> 200 in $($sw.ElapsedMilliseconds)ms"
 
+    # (a2) /healthz readiness check returns HTTP 204
+    $hzResp = Invoke-WebRequest -Uri "$trimmed/healthz" -Method GET -UseBasicParsing -TimeoutSec 10
+    if ($hzResp.StatusCode -ne 204) {
+        throw "Expected /healthz 204, got $($hzResp.StatusCode)"
+    }
+    Write-Host "[PASS] GET /healthz -> 204 No Content"
+
     # (b) Unsigned A2A request must return HTTP 401 (proving FIT enforcement is active)
     $a2aBody = '{"jsonrpc":"2.0","id":1,"method":"message/send","params":{"message":{"parts":[{"text":"REL-101"}]}}}'
     $unauthCode = 0
