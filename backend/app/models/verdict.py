@@ -9,10 +9,12 @@ ConfidenceLevel = Literal["high", "medium", "low"]
 
 
 class CitedReason(BaseModel):
+    evidence_id: str
     summary: str
     cited_label: str
     cited_url: str
     found_via_graph: bool = False
+    is_context_only: bool = False
 
 
 class EvidenceCheckRow(BaseModel):
@@ -60,10 +62,11 @@ class ReleaseGateVerdict(BaseModel):
     follow_up_actions: list[FollowUpAction] = Field(default_factory=list)
     next_steps: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
+    retrieved_evidence_ids: list[str] = Field(default_factory=list)
     checked_counts: dict[str, int] = Field(default_factory=dict)
     trust_note: str = ""
     slack_copy_line: str = ""
-    rules_version: str = "rules v1.3"
+    rules_version: str = "rules v1.0"
     model_name: str = "deterministic-policy-v1"
     evaluated_at: str = ""
     latency_ms: int = 0
