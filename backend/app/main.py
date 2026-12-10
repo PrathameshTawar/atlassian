@@ -100,12 +100,66 @@ def create_app(
             "daily_spend_cap_usd": cfg.daily_spend_cap_usd,
         }
 
+    def _build_a2a_message(
+        task_id: str,
+        context_id: str,
+        text: str,
+        *,
+        v1: bool,
+    ) -> dict[str, Any]:
+        return {
+            "messageId": f"msg-{uuid.uuid4().hex[:10]}",
+            "taskId": task_id,
+            "contextId": context_id,
+            "role": "ROLE_AGENT" if v1 else "agent",
+            "parts": [{"kind": "text", "text": text, "mediaType": "text/markdown"}],
+        }
+
+    def _build_a2a_task_payload(
+        task_id: str,
+        context_id: str,
+        state: str,
+        *,
+        message_text: str | None = None,
+        verdict_dict: dict[str, Any] | None = None,
+        v1: bool = False,
+    ) -> dict[str, Any]:
+        status_obj: dict[str, Any] = {"state": state}
+        if message_text is not None:
+            status_obj["message"] = _build_a2a_message(
+                task_id, context_id, message_text, v1=v1
+            )
+        artifacts = (
+            [
+                {
+                    "artifactId": f"art-{task_id}",
+                    "name": "release-evidence-card",
+                    "parts": [
+                        {
+                            "kind": "data",
+                            "data": verdict_dict,
+                            "mediaType": "application/json",
+                        }
+                    ],
+                }
+            ]
+            if verdict_dict
+            else []
+        )
+        return {
+            "id": task_id,
+            "contextId": context_id,
+            "status": status_obj,
+            "artifacts": artifacts,
+        }
+
     @app.post("/a2a/json-rpc", response_model=None)
     async def a2a_json_rpc(
         rpc: JsonRpcRequest,
         fit_ctx: FITContext = Depends(require_fit),
     ) -> JsonRpcResponse | StreamingResponse:
         method = rpc.method.strip()
+        is_v1 = method in ("SendMessage", "SendStreamingMessage", "GetTask", "CancelTask")
 
         if method in ("tasks/get", "GetTask"):
             task_id = str(rpc.params.get("id") or rpc.params.get("taskId") or "").strip()
@@ -122,19 +176,45 @@ def create_app(
                 )
             return JsonRpcResponse(
                 id=rpc.id,
-                result={
-                    "id": task["task_id"],
-                    "contextId": task["context_id"],
-                    "status": {"state": task["state"]},
-                    "artifacts": [
-                        {
-                            "name": "release-evidence-card",
-                            "parts": [{"kind": "data", "data": task["result"]}],
-                        }
-                    ]
-                    if task["result"]
-                    else [],
-                },
+                result=_build_a2a_task_payload(
+                    task["task_id"],
+                    task["context_id"],
+                    task["state"],
+                    verdict_dict=task["result"],
+                    v1=is_v1,
+                ),
+            )
+
+        if method in ("tasks/cancel", "CancelTask"):
+            task_id = str(rpc.params.get("id") or rpc.params.get("taskId") or "").strip()
+            if not task_id:
+                return JsonRpcResponse(
+                    id=rpc.id,
+                    error=JsonRpcError(code=-32602, message="Missing task id parameter."),
+                )
+            task = store.get_task(task_id)
+            if not task:
+                return JsonRpcResponse(
+                    id=rpc.id,
+                    error=JsonRpcError(code=-32004, message=f"Task '{task_id}' not found."),
+                )
+            store.upsert_task(
+                task_id=task["task_id"],
+                context_id=task["context_id"],
+                release_key=task["release_key"],
+                state="TASK_STATE_CANCELED",
+                result=task["result"],
+            )
+            return JsonRpcResponse(
+                id=rpc.id,
+                result=_build_a2a_task_payload(
+                    task["task_id"],
+                    task["context_id"],
+                    "TASK_STATE_CANCELED",
+                    message_text="Task canceled.",
+                    verdict_dict=task["result"],
+                    v1=is_v1,
+                ),
             )
 
         if method not in ("message/send", "SendMessage", "message/stream", "SendStreamingMessage"):
@@ -184,19 +264,29 @@ def create_app(
                     f"Reading Jira issues for {issue_key}...",
                     "Querying Teamwork Graph and Confluence evaluation pages...",
                 ):
-                    progress_event = {
-                        "jsonrpc": "2.0",
-                        "id": rpc.id,
-                        "result": {
+                    status_payload = {
+                        "state": "TASK_STATE_WORKING",
+                        "message": _build_a2a_message(
+                            task_id, context_id, step_text, v1=is_v1
+                        ),
+                    }
+                    result_frame = (
+                        {
+                            "statusUpdate": {
+                                "taskId": task_id,
+                                "contextId": context_id,
+                                "status": status_payload,
+                                "final": False,
+                            }
+                        }
+                        if is_v1
+                        else {
                             "id": task_id,
                             "contextId": context_id,
-                            "status": {
-                                "state": "TASK_STATE_WORKING",
-                                "message": {"role": "agent", "parts": [{"kind": "text", "text": step_text}]},
-                            },
-                        },
-                    }
-                    yield f"data: {json.dumps(progress_event)}\n\n"
+                            "status": status_payload,
+                        }
+                    )
+                    yield f"data: {json.dumps({'jsonrpc': '2.0', 'id': rpc.id, 'result': result_frame})}\n\n"
 
                 try:
                     verdict = await engine.evaluate_release(
@@ -230,25 +320,18 @@ def create_app(
                     evidence_ids=verdict.retrieved_evidence_ids,
                     result=verdict_dict,
                 )
+                task_payload = _build_a2a_task_payload(
+                    task_id,
+                    context_id,
+                    "TASK_STATE_COMPLETED",
+                    message_text=f"{verdict.headline}\n{verdict.executive_summary}",
+                    verdict_dict=verdict_dict,
+                    v1=is_v1,
+                )
                 done_event = {
                     "jsonrpc": "2.0",
                     "id": rpc.id,
-                    "result": {
-                        "id": task_id,
-                        "contextId": context_id,
-                        "status": {
-                            "state": "TASK_STATE_COMPLETED",
-                            "message": {
-                                "role": "agent",
-                                "parts": [
-                                    {"kind": "text", "text": f"{verdict.headline}\n{verdict.executive_summary}"}
-                                ],
-                            },
-                        },
-                        "artifacts": [
-                            {"name": "release-evidence-card", "parts": [{"kind": "data", "data": verdict_dict}]}
-                        ],
-                    },
+                    "result": {"task": task_payload} if is_v1 else task_payload,
                 }
                 yield f"data: {json.dumps(done_event)}\n\n"
 
@@ -284,30 +367,17 @@ def create_app(
             result=verdict_dict,
         )
 
+        task_payload = _build_a2a_task_payload(
+            task_id,
+            context_id,
+            "TASK_STATE_COMPLETED",
+            message_text=f"{verdict.headline}\n{verdict.executive_summary}",
+            verdict_dict=verdict_dict,
+            v1=is_v1,
+        )
         return JsonRpcResponse(
             id=rpc.id,
-            result={
-                "id": task_id,
-                "contextId": context_id,
-                "status": {
-                    "state": "TASK_STATE_COMPLETED",
-                    "message": {
-                        "role": "agent",
-                        "parts": [
-                            {
-                                "kind": "text",
-                                "text": f"{verdict.headline}\n{verdict.executive_summary}",
-                            }
-                        ],
-                    },
-                },
-                "artifacts": [
-                    {
-                        "name": "release-evidence-card",
-                        "parts": [{"kind": "data", "data": verdict_dict}],
-                    }
-                ],
-            },
+            result={"task": task_payload} if is_v1 else task_payload,
         )
 
     @app.post("/api/v1/evaluate", response_model=ReleaseGateVerdict)
