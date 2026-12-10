@@ -50,13 +50,13 @@ flowchart LR
 
 ## Automated Evaluation Snapshot
 
-Executed via `python scripts/run_evals.py` (**31/31 pytest tests passed**), `npm run typecheck` (`tsc --noEmit`), and `scripts/smoke_check.ps1`:
+Executed via `python scripts/run_evals.py` (**32/32 pytest tests passed**), `npm run typecheck` (`tsc --noEmit`), and `scripts/smoke_check.ps1`:
 
 | Test Suite / Check | Coverage | Observed Result | Notes |
 | :--- | :--- | :--- | :--- |
 | `tests/test_health_and_fit.py` | RSA-2048 JWKS FIT verification, clock skew, prod env validation | **9 / 9 PASSED** | Unsigned/expired -> `401`; tampered/wrong-aud/wrong-iss/HS256 -> `403`. |
 | `tests/test_a2a_and_verdict.py` | A2A `REL-101`, ADF card, Change Note flip, Gemini schema repair | **6 / 6 PASSED** | Comment-only default, idempotent opt-in follow-ups, `INC-77` graph catch. |
-| `tests/test_day3_to_6_hardening.py` | Confluence parser, Rules v1 thresholds, citation validator, rate limit, purge, SLOs | **6 / 6 PASSED** | Per-site `429`, 7-day text purge, crash recovery, 20-issue latency `< 5s`. |
+| `tests/test_day3_to_6_hardening.py` | Confluence parser, Rules v1, A2A v1.0 + live URLs, citation validator, rate limit, purge, SLOs | **7 / 7 PASSED** | Real `apiBaseUrl` `/ex/jira` dedup, tenant links, `SendMessage`/`CancelTask`, `429`, 7-day purge, `< 5s` stream. |
 | `tests/test_labeled_benchmark_and_p0.py` | 30-release synthetic benchmark, SSE streaming, 10x determinism | **3 / 3 PASSED** | **`30/30` exact match**, **`0/14` false GO**, **`0` uncited claims**. |
 | `tests/test_security_and_edge_cases.py` | Non-admin ACLs, prompt-injection/SSRF defense, circular 55-issue scale, kill switch | **7 / 7 PASSED** | Restricted items omitted cleanly; partial graph outage -> `INSUFFICIENT EVIDENCE`. |
 | `forge-app` TypeScript (`tsc --noEmit`) | `src/connector/*`, `src/resolvers/*`, `src/frontend/*` | **PASSED** | `forge lint` pending interactive `forge login`. |
