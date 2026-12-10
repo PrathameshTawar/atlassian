@@ -15,6 +15,7 @@ import base64
 import json
 import os
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -99,6 +100,9 @@ def _ensure_jira_issue(
         }
     }
     resp = client.post(f"{site}/rest/api/3/issue", headers=headers, json=payload)
+    if resp.status_code == 400 and issue_type != "Task":
+        payload["fields"]["issuetype"] = {"name": "Task"}
+        resp = client.post(f"{site}/rest/api/3/issue", headers=headers, json=payload)
     resp.raise_for_status()
     key = str(resp.json()["key"])
 
@@ -127,6 +131,7 @@ def _ensure_confluence_eval_page(
     eval_date: str,
     pass_rate: float,
     safety_rate: float,
+    related_note_html: str = "",
 ) -> dict[str, str]:
     space_resp = client.get(
         f"{site}/wiki/api/v2/spaces", headers=headers, params={"keys": space_key}
@@ -136,6 +141,13 @@ def _ensure_confluence_eval_page(
     if not results:
         raise ValueError(f"Confluence space '{space_key}' not found on {site}")
     space_id = results[0]["id"]
+
+    storage_html = (
+        "<table><thead><tr><th>metric</th><th>value</th><th>threshold</th><th>date</th></tr></thead>"
+        f'<tbody><tr><td>eval_pass_rate</td><td>{pass_rate}</td><td>85</td><td><time datetime="{eval_date}" /></td></tr>'
+        f'<tr><td>safety_pass_rate</td><td>{safety_rate}</td><td>100</td><td><time datetime="{eval_date}" /></td></tr></tbody></table>'
+        f"{related_note_html}"
+    )
 
     existing = client.get(
         f"{site}/wiki/api/v2/pages",
@@ -149,11 +161,6 @@ def _ensure_confluence_eval_page(
             "url": f"{site}/wiki{page.get('_links', {}).get('webui', '')}",
         }
 
-    storage_html = (
-        "<table><thead><tr><th>metric</th><th>value</th><th>threshold</th><th>date</th></tr></thead>"
-        f"<tbody><tr><td>eval_pass_rate</td><td>{pass_rate}</td><td>85</td><td>{eval_date}</td></tr>"
-        f"<tr><td>safety_pass_rate</td><td>{safety_rate}</td><td>100</td><td>{eval_date}</td></tr></tbody></table>"
-    )
     create_resp = client.post(
         f"{site}/wiki/api/v2/pages",
         headers=headers,
@@ -179,6 +186,9 @@ def seed_live_site(site: str, project: str, space: str, email: str, token: str) 
         "Accept": "application/json",
         "Content-Type": "application/json",
     }
+    now_utc = datetime.now(timezone.utc)
+    fresh_date = now_utc.strftime("%Y-%m-%d")
+    stale_16d_date = (now_utc - timedelta(days=16)).strftime("%Y-%m-%d")
 
     with httpx.Client(timeout=20.0) as client:
         # 1. Core 4 release tickets + blockers + INC-77
@@ -190,7 +200,7 @@ def seed_live_site(site: str, project: str, space: str, email: str, token: str) 
         r_risky = _ensure_jira_issue(
             client, site, headers, project, "rg-24-risky",
             "[Demo] Release 2.4 — Try me: assign this to Release Gate (RISKY)", "Epic", "High",
-            "Release 2.4 with 2 open High bugs, 16-day-old eval report, and graph-linked INC-77.",
+            "Release 2.4 with 2 open High bugs and 16-day-old evaluation report.",
         )
         r_blocked = _ensure_jira_issue(
             client, site, headers, project, "rg-25-blocked",
@@ -203,10 +213,10 @@ def seed_live_site(site: str, project: str, space: str, email: str, token: str) 
             "Release 2.6 with linked work items and no evaluation report.",
         )
 
-        # Child items & INC-77
+        # Child items & historical INC-77 (NOT linked directly to Release 2.4)
         inc_77 = _ensure_jira_issue(
             client, site, headers, project, "rg-inc-77",
-            "INC-77: Gateway latency spike on shared payment service", "Task", "High",
+            "INC-77: Gateway latency spike on shared payment service", "Incident", "High",
             "Historical incident resolved 6 days ago on shared payment service.",
             mark_done=True,
         )
@@ -233,12 +243,24 @@ def seed_live_site(site: str, project: str, space: str, email: str, token: str) 
                 json={"type": {"name": "Relates"}, "inwardIssue": {"key": parent}, "outwardIssue": {"key": child}},
             )
 
-        # Confluence eval pages (fresh for 2.3, 16d stale for 2.4)
+        # Confluence eval pages (fresh for 2.3, 16d stale + two-hop INC-77 link for 2.4)
         eval_23 = _ensure_confluence_eval_page(
-            client, site, headers, space, "Eval report — Release 2.3", "2026-12-09", 96.0, 100.0
+            client, site, headers, space, "Eval report — Release 2.3", fresh_date, 96.0, 100.0
+        )
+        inc_note_html = (
+            f'<p>Related service incident reference (two-hop graph context): '
+            f'<a href="{site}/browse/{inc_77}">{inc_77}</a> (INC-77: Gateway latency spike, resolved 6 days ago).</p>'
         )
         eval_24 = _ensure_confluence_eval_page(
-            client, site, headers, space, "Eval report — Release 2.4", "2026-11-24", 89.0, 100.0
+            client,
+            site,
+            headers,
+            space,
+            "Eval report — Release 2.4",
+            stale_16d_date,
+            89.0,
+            100.0,
+            related_note_html=inc_note_html,
         )
 
         for issue_key, page in [(r_clean, eval_23), (r_risky, eval_24)]:
@@ -247,7 +269,6 @@ def seed_live_site(site: str, project: str, space: str, email: str, token: str) 
                 headers=headers,
                 json={"object": {"url": page["url"], "title": f"Confluence Eval ({issue_key})"}},
             )
-        # Link INC-77 on the Confluence eval page context (two-hop / graph path, not directly on 2.4 epic!)
         print(
             json.dumps(
                 {
