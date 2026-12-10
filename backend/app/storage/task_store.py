@@ -3,13 +3,13 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 
 class TaskStore:
-    """Thread-safe persistent SQLite store for A2A tasks, release verdict history, follow-ups, and spend caps."""
+    """Thread-safe persistent SQLite store for A2A tasks, verdict history, follow-ups, and 7-day data minimization."""
 
     def __init__(self, db_path: str) -> None:
         self._db_path = db_path
@@ -29,6 +29,7 @@ class TaskStore:
                     context_id TEXT,
                     release_key TEXT,
                     state TEXT NOT NULL,
+                    evidence_ids_json TEXT,
                     result_json TEXT,
                     error_message TEXT,
                     created_at TEXT NOT NULL,
@@ -36,6 +37,13 @@ class TaskStore:
                 )
                 """
             )
+            cols = {
+                row["name"]
+                for row in self._conn.execute("PRAGMA table_info(a2a_tasks)").fetchall()
+            }
+            if "evidence_ids_json" not in cols:
+                self._conn.execute("ALTER TABLE a2a_tasks ADD COLUMN evidence_ids_json TEXT")
+
             self._conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS release_history (
@@ -91,25 +99,30 @@ class TaskStore:
         state: str,
         release_key: str | None = None,
         context_id: str | None = None,
+        evidence_ids: list[str] | None = None,
         result: dict[str, Any] | None = None,
         error_message: str | None = None,
     ) -> None:
         now = datetime.now(timezone.utc).isoformat()
         result_json = json.dumps(result) if result is not None else None
+        ev_json = json.dumps(evidence_ids) if evidence_ids is not None else None
         with self._lock, self._conn:
             self._conn.execute(
                 """
-                INSERT INTO a2a_tasks (task_id, context_id, release_key, state, result_json, error_message, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO a2a_tasks (
+                    task_id, context_id, release_key, state, evidence_ids_json, result_json, error_message, created_at, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(task_id) DO UPDATE SET
                     state = excluded.state,
                     release_key = COALESCE(excluded.release_key, a2a_tasks.release_key),
                     context_id = COALESCE(excluded.context_id, a2a_tasks.context_id),
+                    evidence_ids_json = COALESCE(excluded.evidence_ids_json, a2a_tasks.evidence_ids_json),
                     result_json = excluded.result_json,
                     error_message = excluded.error_message,
                     updated_at = excluded.updated_at
                 """,
-                (task_id, context_id, release_key, state, result_json, error_message, now, now),
+                (task_id, context_id, release_key, state, ev_json, result_json, error_message, now, now),
             )
 
     def get_task(self, task_id: str) -> dict[str, Any] | None:
@@ -124,11 +137,43 @@ class TaskStore:
             "context_id": row["context_id"],
             "release_key": row["release_key"],
             "state": row["state"],
+            "evidence_ids": json.loads(row["evidence_ids_json"]) if row["evidence_ids_json"] else [],
             "result": json.loads(row["result_json"]) if row["result_json"] else None,
             "error_message": row["error_message"],
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
         }
+
+    def recover_interrupted_tasks(self) -> int:
+        """Mark any leftover WORKING tasks from an abrupt shutdown as FAILED so clients recover cleanly."""
+        now = datetime.now(timezone.utc).isoformat()
+        with self._lock, self._conn:
+            cur = self._conn.execute(
+                """
+                UPDATE a2a_tasks
+                SET state = 'TASK_STATE_FAILED',
+                    error_message = 'Backend restarted mid-task; safe to retry.',
+                    updated_at = ?
+                WHERE state = 'TASK_STATE_WORKING'
+                """,
+                (now,),
+            )
+            return int(cur.rowcount)
+
+    def purge_expired_task_payloads(self, max_age_days: int = 7, now: datetime | None = None) -> int:
+        """Data minimization: strip full text payloads older than max_age_days while retaining state & evidence IDs."""
+        ref_now = now or datetime.now(timezone.utc)
+        cutoff = (ref_now - timedelta(days=max_age_days)).isoformat()
+        with self._lock, self._conn:
+            cur = self._conn.execute(
+                """
+                UPDATE a2a_tasks
+                SET result_json = NULL
+                WHERE result_json IS NOT NULL AND updated_at < ?
+                """,
+                (cutoff,),
+            )
+            return int(cur.rowcount)
 
     def get_last_release_state(self, release_key: str) -> dict[str, Any] | None:
         with self._lock:
