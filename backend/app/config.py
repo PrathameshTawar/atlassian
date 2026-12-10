@@ -34,12 +34,17 @@ class Settings(BaseSettings):
     kill_switch: bool = False
     daily_spend_cap_usd: float = Field(default=5.0, ge=0.0)
     estimated_cost_per_eval_usd: float = Field(default=0.015, ge=0.0)
+    per_site_rate_limit_per_minute: int = Field(default=60, ge=1)
+    data_retention_days: int = Field(default=7, ge=1)
 
     # Comment-only non-mutating recommendation by default ("people decide"); subtasks opt-in.
     auto_create_followups: bool = False
-    rules_version: str = "rules v1.3"
+    rules_version: str = "rules v1.0"
     max_reasons: int = Field(default=5, ge=1, le=5)
 
+    # Verdict Rules v1 configurable thresholds
+    high_bug_risky_threshold: int = Field(default=2, ge=1)
+    incident_window_hours: int = Field(default=72, ge=1)
     max_issues_in_context: int = Field(default=25, ge=5, le=100)
     max_description_chars: int = Field(default=1500, ge=200, le=10000)
     runbook_stale_days: int = Field(default=90, ge=1)
