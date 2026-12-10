@@ -1,6 +1,7 @@
 # Release Gate Forge Manifest
-# Run `forge register` on Day 0 to populate a real app.id and update remotes[].baseUrl
-# with your stable HTTPS FastAPI backend URL before running `forge deploy`.
+# Primary path: rovo:agentConnector + user-scoped Teamwork Graph / Confluence eval reads.
+# graph:connector is included as an optional/stretch ingestion module (cut cleanly if Spike B fails).
+# Run `forge register` to populate a real app.id and update remotes[].baseUrl before `forge deploy`.
 app:
   id: ari:cloud:ecosystem::app/00000000-0000-0000-0000-000000000000
   runtime:
@@ -11,14 +12,15 @@ modules:
     - key: release-gate-agent
       name: Release Gate
       description: >
-        Auditable pre-release readiness agent. Assign a release ticket to @ReleaseGate
-        to evaluate Jira blockers, Confluence runbooks, staging deployments, and AI evals
-        across Teamwork Graph and post a cited GO / RISKY / NO-GO verdict.
+        Auditable pre-release evidence brief agent. Assign a release epic or ticket to
+        @ReleaseGate to evaluate Jira blockers, Confluence eval/runbook pages, and Teamwork Graph
+        relationships and post a cited GO / RISKY / NO-GO / INSUFFICIENT EVIDENCE card.
       productContexts:
         - jira
       protocols:
         agent2Agent:
           version: "1.0"
+          # Remote backend supports both message/send (false) and SSE message/stream (true).
           streaming: false
           pushNotifications: false
           jsonRpcTransport:
