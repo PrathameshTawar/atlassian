@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from abc import ABC, abstractmethod
 from datetime import datetime, timezone
 from pathlib import Path
@@ -11,6 +12,7 @@ import httpx
 from fastapi import HTTPException, status
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
+from app.clients.confluence_parser import parse_confluence_eval_table
 from app.config import Settings
 from app.models.evidence import (
     AIEvalEvidence,
@@ -27,6 +29,7 @@ from app.security.sanitizer import sanitize_external_url, sanitize_untrusted_tex
 logger = logging.getLogger("release_gate.atlassian")
 
 RESOLVED_STATUSES = {"done", "closed", "resolved", "completed", "mitigated"}
+CONFLUENCE_PAGE_ID_RE = re.compile(r"/pages/(\d+)")
 
 
 class TransientUpstreamError(Exception):
@@ -72,7 +75,7 @@ class AtlassianProvider(ABC):
 
 
 class FixtureAtlassianProvider(AtlassianProvider):
-    """Local fixture-backed provider supporting Confluence eval pages, graph-only incidents, and strict ACL checks."""
+    """Local fixture-backed provider supporting Confluence eval tables, graph incidents, and strict ACL checks."""
 
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
@@ -168,6 +171,11 @@ class FixtureAtlassianProvider(AtlassianProvider):
             )
             filtered_links = [lk for lk in raw_issue.get("linked_keys", []) if lk not in visited_keys]
 
+            created_at = (
+                datetime.fromisoformat(raw_issue["created_at"])
+                if raw_issue.get("created_at")
+                else None
+            )
             updated_at = (
                 datetime.fromisoformat(raw_issue["updated_at"])
                 if raw_issue.get("updated_at")
@@ -186,6 +194,7 @@ class FixtureAtlassianProvider(AtlassianProvider):
                     description=body_san.text,
                     comments=child_comments,
                     url=safe_url,
+                    created_at=created_at,
                     updated_at=updated_at,
                     linked_keys=filtered_links,
                     from_teamwork_graph=bool(raw_issue.get("from_teamwork_graph", from_graph)),
@@ -239,7 +248,7 @@ class FixtureAtlassianProvider(AtlassianProvider):
         truncated_count = 0
         if total_visible > self._settings.max_issues_in_context:
             truncated_count = total_visible - self._settings.max_issues_in_context
-            severity_rank = {"p0": 0, "highest": 0, "critical": 0, "p1": 1, "high": 1, "p2": 2, "medium": 2}
+            severity_rank = {"blocker": 0, "p0": 0, "highest": 0, "critical": 0, "sev1": 0, "p1": 1, "high": 1, "sev2": 2, "p2": 2, "medium": 2}
             visible_issues.sort(
                 key=lambda item: (
                     1 if item.status.lower() in RESOLVED_STATUSES else 0,
@@ -308,16 +317,27 @@ class FixtureAtlassianProvider(AtlassianProvider):
                         pages_checked += 1
                     graph_relationships_checked += 1
                     eval_url = sanitize_external_url(raw_eval.get("url")) or "https://evals.example.com"
-                    ai_eval = AIEvalEvidence(
-                        external_id=str(raw_eval["external_id"]),
-                        title=sanitize_untrusted_text(raw_eval["title"], max_chars=160).text,
-                        pass_rate=float(raw_eval["pass_rate"]),
-                        safety_pass_rate=float(raw_eval.get("safety_pass_rate", 100.0)),
-                        source_type=source_type,
-                        url=eval_url,
-                        updated_at=datetime.fromisoformat(raw_eval["updated_at"]),
-                        from_teamwork_graph=bool(raw_eval.get("from_teamwork_graph", True)),
-                    )
+                    if raw_eval.get("table_html"):
+                        parsed_eval = parse_confluence_eval_table(
+                            raw_eval["table_html"],
+                            page_id=str(raw_eval.get("page_id", raw_eval["external_id"])),
+                            title=str(raw_eval["title"]),
+                            url=eval_url,
+                            updated_at=datetime.fromisoformat(raw_eval["updated_at"]),
+                            from_teamwork_graph=bool(raw_eval.get("from_teamwork_graph", False)),
+                        )
+                        ai_eval = parsed_eval
+                    if ai_eval is None:
+                        ai_eval = AIEvalEvidence(
+                            external_id=str(raw_eval["external_id"]),
+                            title=sanitize_untrusted_text(raw_eval["title"], max_chars=160).text,
+                            pass_rate=float(raw_eval["pass_rate"]),
+                            safety_pass_rate=float(raw_eval.get("safety_pass_rate", 100.0)),
+                            source_type=source_type,
+                            url=eval_url,
+                            updated_at=datetime.fromisoformat(raw_eval["updated_at"]),
+                            from_teamwork_graph=bool(raw_eval.get("from_teamwork_graph", True)),
+                        )
                 else:
                     omitted_restricted += 1
 
@@ -413,8 +433,9 @@ class LiveAtlassianProvider(AtlassianProvider):
         url: str,
         headers: dict[str, str],
         json_body: dict[str, Any] | None = None,
+        params: dict[str, Any] | None = None,
     ) -> httpx.Response:
-        resp = await client.request(method, url, headers=headers, json=json_body)
+        resp = await client.request(method, url, headers=headers, json=json_body, params=params)
         if resp.status_code == 429 or resp.status_code >= 500:
             raise TransientUpstreamError(f"Upstream returned HTTP {resp.status_code}")
         return resp
@@ -428,8 +449,10 @@ class LiveAtlassianProvider(AtlassianProvider):
         headers = self._auth_headers(fit_ctx)
         assert fit_ctx is not None
         cloud_id = fit_ctx.cloud_id or ""
-        jira_base = f"{fit_ctx.api_base_url.rstrip('/')}/ex/jira/{cloud_id}/rest/api/3"
-        twg_url = f"{fit_ctx.api_base_url.rstrip('/')}/gateway/api/graphql/twg"
+        api_root = fit_ctx.api_base_url.rstrip("/")
+        jira_base = f"{api_root}/ex/jira/{cloud_id}/rest/api/3"
+        confluence_base = f"{api_root}/ex/confluence/{cloud_id}/wiki/api/v2"
+        twg_url = f"{api_root}/gateway/api/graphql/twg"
 
         async with httpx.AsyncClient(timeout=self._settings.atlassian_timeout_seconds) as client:
             issue_resp = await self._request_with_retry(
@@ -444,15 +467,20 @@ class LiveAtlassianProvider(AtlassianProvider):
             issue_data = issue_resp.json()
             fields = issue_data.get("fields", {})
             issue_id = str(issue_data.get("id", ""))
-            project_key = str(fields.get("project", {}).get("key", issue_key.split("-")[0]))
+            resolved_key = str(issue_data.get("key") or issue_key)
+            project_key = str(fields.get("project", {}).get("key", resolved_key.split("-")[0]))
 
+            seen_keys: set[str] = {resolved_key}
             linked_issues: list[JiraIssueEvidence] = []
-            for link in fields.get("issuelinks", [])[: self._settings.max_issues_in_context]:
-                target = link.get("outwardIssue") or link.get("inwardIssue")
-                if not target:
-                    continue
-                t_key = str(target.get("key", ""))
-                t_fields = target.get("fields", {})
+
+            def _append_issue_item(raw_item: dict[str, Any]) -> None:
+                t_key = str(raw_item.get("key", ""))
+                if not t_key or t_key in seen_keys:
+                    return
+                seen_keys.add(t_key)
+                t_fields = raw_item.get("fields", {})
+                created_raw = t_fields.get("created")
+                updated_raw = t_fields.get("updated")
                 linked_issues.append(
                     JiraIssueEvidence(
                         key=t_key,
@@ -460,11 +488,86 @@ class LiveAtlassianProvider(AtlassianProvider):
                         issue_type=str(t_fields.get("issuetype", {}).get("name", "Task")),
                         priority=str(t_fields.get("priority", {}).get("name", "Medium")),
                         status=str(t_fields.get("status", {}).get("name", "Open")),
+                        created_at=datetime.fromisoformat(created_raw) if created_raw else None,
+                        updated_at=datetime.fromisoformat(updated_raw) if updated_raw else None,
                         url=f"https://atlassian.net/browse/{t_key}",
                     )
                 )
 
-            # Query Teamwork Graph curated endpoints for linked deployments & Confluence docs
+            for link in fields.get("issuelinks", [])[: self._settings.max_issues_in_context]:
+                target = link.get("outwardIssue") or link.get("inwardIssue")
+                if target:
+                    _append_issue_item(target)
+
+            # Also fetch Epic child issues via user-scoped JQL
+            children_resp = await self._request_with_retry(
+                client,
+                "GET",
+                f"{jira_base}/search/jql",
+                headers,
+                params={
+                    "jql": f'parent = "{resolved_key}"',
+                    "maxResults": self._settings.max_issues_in_context,
+                    "fields": "summary,issuetype,priority,status,created,updated",
+                },
+            )
+            if children_resp.status_code == 200:
+                for child in children_resp.json().get("issues", []):
+                    _append_issue_item(child)
+
+            # Fetch Jira Remote Links -> Confluence Eval Table & Runbook pages (as invoking user)
+            pages_checked = 0
+            ai_eval: AIEvalEvidence | None = None
+            runbook: ConfluenceRunbookEvidence | None = None
+            remotelink_resp = await self._request_with_retry(
+                client, "GET", f"{jira_base}/issue/{resolved_key}/remotelink", headers
+            )
+            if remotelink_resp.status_code == 200:
+                for rlink in remotelink_resp.json():
+                    obj = rlink.get("object", {})
+                    raw_url = str(obj.get("url", ""))
+                    match = CONFLUENCE_PAGE_ID_RE.search(raw_url)
+                    if not match:
+                        continue
+                    page_id = match.group(1)
+                    page_resp = await self._request_with_retry(
+                        client,
+                        "GET",
+                        f"{confluence_base}/pages/{page_id}",
+                        headers,
+                        params={"body-format": "storage"},
+                    )
+                    if page_resp.status_code != 200:
+                        continue
+                    pages_checked += 1
+                    pdata = page_resp.json()
+                    ptitle = str(pdata.get("title", obj.get("title", f"Page {page_id}")))
+                    storage_val = str(pdata.get("body", {}).get("storage", {}).get("value", ""))
+                    updated_str = pdata.get("version", {}).get("createdAt") or datetime.now(timezone.utc).isoformat()
+                    updated_dt = datetime.fromisoformat(updated_str.replace("Z", "+00:00"))
+                    safe_page_url = sanitize_external_url(raw_url) or f"https://atlassian.net/wiki/pages/{page_id}"
+
+                    parsed_eval = parse_confluence_eval_table(
+                        storage_val,
+                        page_id=page_id,
+                        title=ptitle,
+                        url=safe_page_url,
+                        updated_at=updated_dt,
+                        from_teamwork_graph=False,
+                    )
+                    if parsed_eval and ai_eval is None:
+                        ai_eval = parsed_eval
+                    elif runbook is None:
+                        runbook = ConfluenceRunbookEvidence(
+                            page_id=page_id,
+                            title=sanitize_untrusted_text(ptitle, 200).text,
+                            url=safe_page_url,
+                            updated_at=updated_dt,
+                            archived=str(pdata.get("status", "")).lower() == "archived",
+                            excerpt=sanitize_untrusted_text(storage_val, 400).text,
+                        )
+
+            # Query Teamwork Graph curated endpoints as invoking user
             partial_graph_error: str | None = None
             graph_relationships_checked = 0
             try:
@@ -494,20 +597,23 @@ class LiveAtlassianProvider(AtlassianProvider):
                     )
                     graph_relationships_checked += len(edges)
             except Exception as exc:
-                logger.warning("Teamwork Graph partial read failure for %s: %s", issue_key, exc)
+                logger.warning("Teamwork Graph partial read failure for %s: %s", resolved_key, exc)
                 partial_graph_error = "Teamwork Graph unavailable; evaluated Jira context only."
 
             return ReleaseEvidenceBundle(
-                release_key=issue_key,
-                release_summary=sanitize_untrusted_text(fields.get("summary", issue_key), 240).text,
-                release_url=f"https://atlassian.net/browse/{issue_key}",
+                release_key=resolved_key,
+                release_summary=sanitize_untrusted_text(fields.get("summary", resolved_key), 240).text,
+                release_url=f"https://atlassian.net/browse/{resolved_key}",
                 project_key=project_key,
                 release_status=str(fields.get("status", {}).get("name", "In Progress")),
                 issue_type=str(fields.get("issuetype", {}).get("name", "Release")),
                 invoking_user=invoking_user,
-                linked_issues=linked_issues,
+                linked_issues=linked_issues[: self._settings.max_issues_in_context],
+                runbook=runbook,
+                ai_eval=ai_eval,
                 partial_graph_error=partial_graph_error,
                 total_linked_count=len(linked_issues),
+                pages_checked=pages_checked,
                 graph_relationships_checked=graph_relationships_checked,
             )
 
