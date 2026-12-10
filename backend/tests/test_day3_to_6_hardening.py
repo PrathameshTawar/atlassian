@@ -20,6 +20,7 @@ from app.engine.rules import evaluate_release_policy
 from app.models.a2a import extract_issue_context
 from app.models.evidence import AIEvalEvidence, JiraIssueEvidence, ReleaseEvidenceBundle
 from app.models.verdict import CitedReason
+from app.storage.task_store import TaskStore
 from tests.conftest import make_async_client, sign_fit_token
 
 
@@ -924,3 +925,50 @@ async def test_day5_gemini_fallback_metric_guard_risky_flip_and_site_history(
         assert s_resp.status_code == 200
         assert s_resp.headers.get("cache-control") == "no-cache"
         assert s_resp.headers.get("x-accel-buffering") == "no"
+
+
+async def test_day6_hosting_healthz_wal_and_graceful_shutdown_recovery(
+    app_factory, tmp_path
+) -> None:
+    db_path = str(tmp_path / "wal_hosting.db")
+    app = app_factory(sqlite_db_path=db_path)
+
+    # Verify WAL mode on file-backed SQLite store & ping liveness
+    mode = app.state.store._conn.execute("PRAGMA journal_mode").fetchone()[0]
+    assert str(mode).lower() == "wal"
+    assert app.state.store.ping() is True
+
+    async with app.router.lifespan_context(app):
+        async with make_async_client(app) as c:
+            h_resp = await c.get("/health")
+            assert h_resp.status_code == 200
+            h_body = h_resp.json()
+            assert h_body["db_ok"] is True
+            assert h_body["per_site_rate_limit_per_minute"] == 60
+            assert h_body["data_retention_days"] == 7
+
+            hz_resp = await c.get("/healthz")
+            assert hz_resp.status_code == 204
+
+        # Simulate an active WORKING task at shutdown
+        app.state.store.upsert_task(
+            task_id="task-inflight-shutdown",
+            context_id="ctx-shutdown",
+            release_key="REL-101",
+            state="TASK_STATE_WORKING",
+        )
+
+    # Verify graceful shutdown marked in-flight WORKING task as FAILED cleanly before closing
+    reopened = TaskStore(db_path)
+    try:
+        task = reopened.get_task("task-inflight-shutdown")
+        assert task is not None
+        assert task["state"] == "TASK_STATE_FAILED"
+        assert "restarted mid-task" in (task["error_message"] or "").lower()
+    finally:
+        reopened.close()
+
+    # After store closed, /health and /healthz fail closed with HTTP 503
+    async with make_async_client(app) as c_down:
+        assert (await c_down.get("/health")).status_code == 503
+        assert (await c_down.get("/healthz")).status_code == 503
