@@ -18,6 +18,11 @@ class TaskStore:
         self._lock = threading.Lock()
         self._conn = sqlite3.connect(db_path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
+        with self._lock:
+            self._conn.execute("PRAGMA busy_timeout = 5000")
+            if db_path != ":memory:":
+                self._conn.execute("PRAGMA journal_mode = WAL")
+                self._conn.execute("PRAGMA synchronous = NORMAL")
         self._init_schema()
 
     def _init_schema(self) -> None:
@@ -88,6 +93,15 @@ class TaskStore:
                 )
                 """
             )
+
+    def ping(self) -> bool:
+        """Fast SQLite liveness check used by /health and /healthz."""
+        try:
+            with self._lock:
+                row = self._conn.execute("SELECT 1").fetchone()
+            return row is not None
+        except Exception:
+            return False
 
     def close(self) -> None:
         with self._lock:
