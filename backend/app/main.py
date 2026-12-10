@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import uuid
@@ -287,6 +288,7 @@ def create_app(
                         }
                     )
                     yield f"data: {json.dumps({'jsonrpc': '2.0', 'id': rpc.id, 'result': result_frame})}\n\n"
+                    await asyncio.sleep(0)
 
                 try:
                     verdict = await engine.evaluate_release(
@@ -335,7 +337,11 @@ def create_app(
                 }
                 yield f"data: {json.dumps(done_event)}\n\n"
 
-            return StreamingResponse(_sse_stream(), media_type="text/event-stream")
+            return StreamingResponse(
+                _sse_stream(),
+                media_type="text/event-stream",
+                headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+            )
 
         try:
             verdict = await engine.evaluate_release(
