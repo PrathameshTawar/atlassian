@@ -35,9 +35,15 @@ class Settings(BaseSettings):
     daily_spend_cap_usd: float = Field(default=5.0, ge=0.0)
     estimated_cost_per_eval_usd: float = Field(default=0.015, ge=0.0)
 
+    # Comment-only non-mutating recommendation by default ("people decide"); subtasks opt-in.
+    auto_create_followups: bool = False
+    rules_version: str = "rules v1.3"
+    max_reasons: int = Field(default=5, ge=1, le=5)
+
     max_issues_in_context: int = Field(default=25, ge=5, le=100)
     max_description_chars: int = Field(default=1500, ge=200, le=10000)
     runbook_stale_days: int = Field(default=90, ge=1)
+    eval_stale_days: int = Field(default=14, ge=1)
     min_eval_pass_rate: float = Field(default=85.0, ge=0.0, le=100.0)
     min_safety_pass_rate: float = Field(default=100.0, ge=0.0, le=100.0)
     atlassian_timeout_seconds: float = Field(default=10.0, gt=0.5)
