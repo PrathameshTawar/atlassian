@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 import uuid
 from collections.abc import AsyncIterator
@@ -7,6 +8,7 @@ from contextlib import asynccontextmanager
 from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.clients.atlassian import AtlassianProvider, FixtureAtlassianProvider, LiveAtlassianProvider
@@ -25,6 +27,7 @@ class DirectEvaluateRequest(BaseModel):
     issue_key: str = Field(min_length=3, max_length=64)
     invoking_user: str | None = None
     post_comment: bool = True
+    create_follow_up_tasks: bool | None = None
 
 
 class DemoSeedRequest(BaseModel):
@@ -65,7 +68,7 @@ def create_app(
 
     app = FastAPI(
         title="Release Gate Remote Agent",
-        version="0.1.0",
+        version="0.2.0",
         lifespan=lifespan,
     )
     app.state.settings = cfg
@@ -83,15 +86,17 @@ def create_app(
             "status": "paused" if cfg.kill_switch else "ok",
             "provider_mode": cfg.provider_mode,
             "llm_mode": cfg.llm_mode,
+            "rules_version": cfg.rules_version,
+            "auto_create_followups": cfg.auto_create_followups,
             "today_spend_usd": round(store.get_today_spend(), 4),
             "daily_spend_cap_usd": cfg.daily_spend_cap_usd,
         }
 
-    @app.post("/a2a/json-rpc", response_model=JsonRpcResponse)
+    @app.post("/a2a/json-rpc", response_model=None)
     async def a2a_json_rpc(
         rpc: JsonRpcRequest,
         fit_ctx: FITContext = Depends(require_fit),
-    ) -> JsonRpcResponse:
+    ) -> JsonRpcResponse | StreamingResponse:
         method = rpc.method.strip()
 
         if method in ("tasks/get", "GetTask"):
@@ -124,7 +129,7 @@ def create_app(
                 },
             )
 
-        if method not in ("message/send", "SendMessage"):
+        if method not in ("message/send", "SendMessage", "message/stream", "SendStreamingMessage"):
             return JsonRpcResponse(
                 id=rpc.id,
                 error=JsonRpcError(code=-32601, message=f"Unsupported A2A method '{method}'."),
@@ -154,6 +159,82 @@ def create_app(
             release_key=issue_key,
             state="TASK_STATE_WORKING",
         )
+
+        if method in ("message/stream", "SendStreamingMessage"):
+
+            async def _sse_stream() -> AsyncIterator[str]:
+                for step_text in (
+                    f"Reading Jira issues for {issue_key}...",
+                    "Querying Teamwork Graph and Confluence evaluation pages...",
+                ):
+                    progress_event = {
+                        "jsonrpc": "2.0",
+                        "id": rpc.id,
+                        "result": {
+                            "id": task_id,
+                            "contextId": context_id,
+                            "status": {
+                                "state": "TASK_STATE_WORKING",
+                                "message": {"role": "agent", "parts": [{"kind": "text", "text": step_text}]},
+                            },
+                        },
+                    }
+                    yield f"data: {json.dumps(progress_event)}\n\n"
+
+                try:
+                    verdict = await engine.evaluate_release(
+                        issue_key=issue_key,
+                        invoking_user=invoking_user,
+                        fit_ctx=fit_ctx,
+                        post_comment=True,
+                    )
+                except HTTPException as exc:
+                    store.upsert_task(
+                        task_id=task_id,
+                        context_id=context_id,
+                        release_key=issue_key,
+                        state="TASK_STATE_FAILED",
+                        error_message=str(exc.detail),
+                    )
+                    err_event = {
+                        "jsonrpc": "2.0",
+                        "id": rpc.id,
+                        "error": {"code": -32000, "message": str(exc.detail)},
+                    }
+                    yield f"data: {json.dumps(err_event)}\n\n"
+                    return
+
+                verdict_dict = verdict.model_dump()
+                store.upsert_task(
+                    task_id=task_id,
+                    context_id=context_id,
+                    release_key=issue_key,
+                    state="TASK_STATE_COMPLETED",
+                    result=verdict_dict,
+                )
+                done_event = {
+                    "jsonrpc": "2.0",
+                    "id": rpc.id,
+                    "result": {
+                        "id": task_id,
+                        "contextId": context_id,
+                        "status": {
+                            "state": "TASK_STATE_COMPLETED",
+                            "message": {
+                                "role": "agent",
+                                "parts": [
+                                    {"kind": "text", "text": f"{verdict.headline}\n{verdict.executive_summary}"}
+                                ],
+                            },
+                        },
+                        "artifacts": [
+                            {"name": "release-evidence-card", "parts": [{"kind": "data", "data": verdict_dict}]}
+                        ],
+                    },
+                }
+                yield f"data: {json.dumps(done_event)}\n\n"
+
+            return StreamingResponse(_sse_stream(), media_type="text/event-stream")
 
         try:
             verdict = await engine.evaluate_release(
@@ -221,6 +302,7 @@ def create_app(
             invoking_user=invoking_user,
             fit_ctx=fit_ctx,
             post_comment=payload.post_comment,
+            create_follow_up_tasks=payload.create_follow_up_tasks,
         )
 
     @app.get("/api/v1/tasks/{task_id}")
