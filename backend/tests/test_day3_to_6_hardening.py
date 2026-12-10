@@ -6,7 +6,9 @@ import time
 from datetime import datetime, timedelta, timezone
 
 import httpx
+import jwt
 
+from app.clients.atlassian import LiveAtlassianProvider
 from app.clients.confluence_parser import parse_confluence_eval_table
 from app.config import Settings
 from app.engine.citation_validator import validate_reason_citations
@@ -380,3 +382,194 @@ async def test_20_issue_latency_slos(app_factory, rsa_keypair) -> None:
     p95 = sorted(latencies_ms)[int(0.95 * (len(latencies_ms) - 1))]
     assert p50 < 30000.0
     assert p95 < 60000.0
+
+
+async def test_day3_a2a_v1_live_provider_rules_only_and_cancel(app_factory, rsa_keypair) -> None:
+    private_key, _ = rsa_keypair
+    now_epoch = int(time.time())
+    fit = jwt.encode(
+        {
+            "iss": "forge/invocation-token",
+            "aud": "ari:cloud:ecosystem::app/test-app-id",
+            "principal": "acct-lead-1",
+            "iat": now_epoch,
+            "nbf": now_epoch,
+            "exp": now_epoch + 300,
+            "app": {
+                "id": "ari:cloud:ecosystem::app/test-app-id",
+                # Real Forge rovo:agentConnector FIT includes /ex/jira/{cloudId} in apiBaseURL
+                "apiBaseURL": "https://api.atlassian.com/ex/jira/cloud-99",
+                "installationId": "cloud-99",
+            },
+            "context": {"cloudId": "cloud-99", "accountId": "acct-lead-1"},
+        },
+        private_key,
+        algorithm="RS256",
+        headers={"kid": "test-forge-key-1"},
+    )
+
+    recorded_calls: list[tuple[str, str, str | None]] = []
+    posted_comments: list[dict] = []
+
+    def _mock_atlassian(request: httpx.Request) -> httpx.Response:
+        recorded_calls.append(
+            (request.method, str(request.url), request.headers.get("authorization"))
+        )
+        url_str = str(request.url)
+        if request.method == "GET" and (
+            url_str.endswith("/ex/jira/cloud-99/rest/api/3/issue/10042")
+            or url_str.endswith("/ex/jira/cloud-99/rest/api/3/issue/REL-205")
+        ):
+            return httpx.Response(
+                200,
+                json={
+                    "id": "10042",
+                    "key": "REL-205",
+                    "self": "https://pratham-dev.atlassian.net/rest/api/3/issue/10042",
+                    "fields": {
+                        "summary": "Release 2.5 Blocked",
+                        "project": {"key": "REL"},
+                        "status": {"name": "In Progress"},
+                        "issuetype": {"name": "Epic"},
+                        "issuelinks": [],
+                    },
+                },
+            )
+        if request.method == "GET" and "/ex/jira/cloud-99/rest/api/3/search/jql" in url_str:
+            return httpx.Response(
+                200,
+                json={
+                    "issues": [
+                        {
+                            "key": "PAY-500",
+                            "fields": {
+                                "summary": "Webhook signature panics under burst load",
+                                "issuetype": {"name": "Bug"},
+                                "priority": {"name": "Blocker"},
+                                "status": {"name": "Open"},
+                            },
+                        }
+                    ]
+                },
+            )
+        if request.method == "GET" and url_str.endswith("/ex/jira/cloud-99/rest/api/3/issue/REL-205/remotelink"):
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "object": {
+                            "url": "https://pratham-dev.atlassian.net/wiki/spaces/REL/pages/555/Eval",
+                            "title": "Eval Report 2.5",
+                        }
+                    }
+                ],
+            )
+        if request.method == "GET" and "/ex/confluence/cloud-99/wiki/api/v2/pages/555" in url_str:
+            return httpx.Response(
+                200,
+                json={
+                    "title": "Eval Report 2.5",
+                    "version": {"createdAt": datetime.now(timezone.utc).isoformat()},
+                    "body": {
+                        "storage": {
+                            "value": "<table><tr><th>metric</th><th>value</th><th>threshold</th><th>date</th></tr>"
+                            "<tr><td>eval_pass_rate</td><td>95</td><td>85</td><td>2026-12-10</td></tr></table>"
+                        }
+                    },
+                },
+            )
+        if request.method == "POST" and url_str.endswith("/gateway/api/graphql/twg"):
+            return httpx.Response(
+                200,
+                json={"data": {"jiraWorkItemLinkedExternalDeployments": {"edges": []}}},
+            )
+        if request.method == "POST" and url_str.endswith("/ex/jira/cloud-99/rest/api/3/issue/REL-205/comment"):
+            posted_comments.append(json.loads(request.content.decode("utf-8")))
+            return httpx.Response(201, json={"id": "77001"})
+        return httpx.Response(404, json={"error": f"Unexpected URL: {url_str}"})
+
+    live_provider = LiveAtlassianProvider(
+        Settings(provider_mode="live", llm_mode="mock"),
+        transport=httpx.MockTransport(_mock_atlassian),
+    )
+    app = app_factory(provider=live_provider, provider_mode="live", llm_mode="mock")
+    headers = {
+        "Authorization": f"Bearer {fit}",
+        "x-forge-oauth-user": "user-oauth-123",
+    }
+
+    async with make_async_client(app) as c:
+        # 1. A2A v1.0 SendMessage using workItem.id ("10042") -> resolves key REL-205 -> NO-GO rules-only comment
+        send_resp = await c.post(
+            "/a2a/json-rpc",
+            headers=headers,
+            json={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "SendMessage",
+                "params": {
+                    "message": {
+                        "parts": [
+                            {"content": {"$case": "text", "value": "Check assigned release"}},
+                            {
+                                "content": {
+                                    "$case": "data",
+                                    "value": {
+                                        "invocationContext": {
+                                            "workItem": {"id": "10042", "fields": {}}
+                                        }
+                                    },
+                                }
+                            },
+                        ]
+                    }
+                },
+            },
+        )
+        assert send_resp.status_code == 200
+        task_obj = send_resp.json()["result"]["task"]
+        assert task_obj["status"]["state"] == "TASK_STATE_COMPLETED"
+        assert task_obj["status"]["message"]["role"] == "ROLE_AGENT"
+        verdict = task_obj["artifacts"][0]["parts"][0]["data"]
+        assert verdict["verdict"] == "NO-GO"
+        assert verdict["model_name"] == "deterministic-policy-v1"
+        assert any(
+            r["cited_url"] == "https://pratham-dev.atlassian.net/browse/PAY-500"
+            for r in verdict["reasons"]
+        )
+
+        # Verify user OAuth token used on every upstream call and zero /ex/jira/ duplicating
+        assert all(auth == "Bearer user-oauth-123" for _, _, auth in recorded_calls)
+        assert all("/ex/jira/cloud-99/ex/jira/" not in url for _, url, _ in recorded_calls)
+        assert len(posted_comments) == 1
+        assert "NO-GO" in json.dumps(posted_comments[0]["body"])
+        assert "https://pratham-dev.atlassian.net/browse/PAY-500" in json.dumps(posted_comments[0]["body"])
+
+        # 2. A2A v1.0 CancelTask
+        cancel_resp = await c.post(
+            "/a2a/json-rpc",
+            headers=headers,
+            json={"jsonrpc": "2.0", "id": 2, "method": "CancelTask", "params": {"id": task_obj["id"]}},
+        )
+        assert cancel_resp.status_code == 200
+        assert cancel_resp.json()["result"]["status"]["state"] == "TASK_STATE_CANCELED"
+
+        # 3. A2A v1.0 SendStreamingMessage wraps statusUpdate + task frames
+        stream_resp = await c.post(
+            "/a2a/json-rpc",
+            headers=headers,
+            json={
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "SendStreamingMessage",
+                "params": {"message": {"parts": [{"text": "Evaluate REL-205"}]}},
+            },
+        )
+        assert stream_resp.status_code == 200
+        frames = [
+            json.loads(line[len("data: ") :])
+            for line in stream_resp.text.splitlines()
+            if line.startswith("data: ")
+        ]
+        assert "statusUpdate" in frames[0]["result"]
+        assert frames[-1]["result"]["task"]["status"]["state"] == "TASK_STATE_COMPLETED"
