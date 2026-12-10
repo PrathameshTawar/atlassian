@@ -4,6 +4,7 @@ import json
 import statistics
 import time
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import httpx
 import jwt
@@ -788,3 +789,138 @@ async def test_day4_teamwork_graph_curated_query_two_hop_inc77_and_confluence_ti
         adf_json = json.dumps(posted_comments[0]["body"])
         assert "INC-77" in adf_json
         assert "[found via Teamwork Graph]" in adf_json
+
+
+async def test_day5_gemini_fallback_metric_guard_risky_flip_and_site_history(
+    app_factory, rsa_keypair
+) -> None:
+    private_key, _ = rsa_keypair
+    now_epoch = int(time.time())
+
+    def _fit_for_site(site_id: str) -> str:
+        return jwt.encode(
+            {
+                "iss": "forge/invocation-token",
+                "aud": "ari:cloud:ecosystem::app/test-app-id",
+                "principal": "acct-lead",
+                "iat": now_epoch,
+                "nbf": now_epoch,
+                "exp": now_epoch + 300,
+                "app": {
+                    "id": "ari:cloud:ecosystem::app/test-app-id",
+                    "apiBaseUrl": "https://api.atlassian.com",
+                    "installationId": site_id,
+                },
+                "context": {"cloudId": site_id, "accountId": "acct-lead"},
+            },
+            private_key,
+            algorithm="RS256",
+            headers={"kid": "test-forge-key-1"},
+        )
+
+    # 1. Gemini timeout -> clean template fallback
+    class TimeoutGeminiModels:
+        def generate_content(self, **_kwargs):
+            raise TimeoutError("Gemini upstream timeout")
+
+    app_timeout = app_factory(
+        llm_mode="gemini",
+        gemini_api_key="dummy-key",
+        gemini_client=SimpleNamespace(models=TimeoutGeminiModels()),
+    )
+    fit_a = _fit_for_site("site-a")
+    async with make_async_client(app_timeout) as c:
+        r_to = await c.post(
+            "/api/v1/evaluate",
+            headers={"Authorization": f"Bearer {fit_a}"},
+            json={"issue_key": "REL-101"},
+        )
+        assert r_to.status_code == 200
+        v_to = r_to.json()
+        assert v_to["verdict"] == "NO-GO"
+        assert v_to["model_name"] == "gemini-2.5-flash-fallback"
+        assert v_to["what_would_change"]
+
+    # 2. Gemini hallucinated metric (%) & unauthorized URL -> falls back to deterministic narrative
+    class HallucinatingMetricGeminiModels:
+        def generate_content(self, **_kwargs):
+            return SimpleNamespace(
+                text=json.dumps(
+                    {
+                        "executive_summary": "Everything passed at 99% per https://evil.example/fake.",
+                        "what_would_change": ["Ship immediately."],
+                    }
+                )
+            )
+
+    app_metric_guard = app_factory(
+        llm_mode="gemini",
+        gemini_api_key="dummy-key",
+        gemini_client=SimpleNamespace(models=HallucinatingMetricGeminiModels()),
+    )
+    async with make_async_client(app_metric_guard) as c:
+        r_mg = await c.post(
+            "/api/v1/evaluate",
+            headers={"Authorization": f"Bearer {fit_a}"},
+            json={"issue_key": "REL-101"},
+        )
+        assert r_mg.status_code == 200
+        v_mg = r_mg.json()
+        assert "99%" not in v_mg["executive_summary"]
+        assert "evil.example" not in v_mg["executive_summary"]
+        assert v_mg["model_name"] == "gemini-2.5-flash-fallback"
+
+    # 3. RISKY -> GO flip on REL-204 + multi-site verdict history isolation + SSE proxy headers
+    app_flip = app_factory()
+    fit_b = _fit_for_site("site-b")
+    async with make_async_client(app_flip) as c:
+        # Site A evaluates REL-204 as RISKY
+        r_risky = await c.post(
+            "/api/v1/evaluate",
+            headers={"Authorization": f"Bearer {fit_a}"},
+            json={"issue_key": "REL-204"},
+        )
+        assert r_risky.status_code == 200
+        assert r_risky.json()["verdict"] == "RISKY"
+
+        # Resolve High bugs + refresh stale Confluence eval date -> GO with explicit Change Note
+        assert app_flip.state.provider.resolve_blocker("REL-204", "APP-412")
+        assert app_flip.state.provider.resolve_blocker("REL-204", "APP-418")
+        assert app_flip.state.provider.update_ai_eval("REL-204", 94.0)
+        r_go_a = await c.post(
+            "/api/v1/evaluate",
+            headers={"Authorization": f"Bearer {fit_a}"},
+            json={"issue_key": "REL-204"},
+        )
+        assert r_go_a.status_code == 200
+        flipped = r_go_a.json()
+        assert flipped["verdict"] == "GO"
+        assert flipped["previous_verdict"] == "RISKY"
+        assert "RISKY -> GO" in (flipped["change_note"] or "")
+        assert "APP-412" in (flipped["change_note"] or "")
+        assert "APP-418" in (flipped["change_note"] or "")
+
+        # Site B evaluating REL-204 for the first time MUST NOT inherit Site A's change note
+        r_go_b = await c.post(
+            "/api/v1/evaluate",
+            headers={"Authorization": f"Bearer {fit_b}"},
+            json={"issue_key": "REL-204"},
+        )
+        assert r_go_b.status_code == 200
+        assert r_go_b.json()["previous_verdict"] is None
+        assert r_go_b.json()["change_note"] is None
+
+        # Streaming SSE emits immediate no-buffer headers
+        s_resp = await c.post(
+            "/a2a/json-rpc",
+            headers={"Authorization": f"Bearer {fit_b}"},
+            json={
+                "jsonrpc": "2.0",
+                "id": 55,
+                "method": "message/stream",
+                "params": {"message": {"parts": [{"text": "REL-204"}]}},
+            },
+        )
+        assert s_resp.status_code == 200
+        assert s_resp.headers.get("cache-control") == "no-cache"
+        assert s_resp.headers.get("x-accel-buffering") == "no"
