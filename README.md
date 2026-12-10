@@ -1,10 +1,13 @@
 # Release Gate — Assignable Rovo Release Readiness Agent
 
-**Release Gate** is an Atlassian Forge app (`rovo:agentConnector`) backed by a Python FastAPI Forge Remote service. Assigning a Jira release epic or ticket to `@ReleaseGate` queries Jira blockers, Confluence runbooks, Confluence AI eval/decision pages, and Atlassian **Teamwork Graph** relationships, then posts a cited **Evidence Brief** recommending **`GO`**, **`RISKY`**, **`NO-GO`**, or **`INSUFFICIENT EVIDENCE`** with confidence level, **5 or fewer cited reasons**, **"What would change this verdict"**, re-run **Change Notes**, a 3-line trust footer, and a `Copy for Slack:` summary.
+**Release Gate** is an Atlassian Forge app (`rovo:agentConnector`) backed by a Python FastAPI Forge Remote service. Assigning a Jira release epic or ticket to `@ReleaseGate` queries Jira blockers, Confluence runbooks, Confluence AI eval tables (`metric, value, threshold, date`), and Atlassian **Teamwork Graph** relationships, then posts a cited **Evidence Brief** recommending **`GO`**, **`RISKY`**, **`NO-GO`**, or **`INSUFFICIENT EVIDENCE`** with a confidence level, **5 or fewer cited reasons**, **"What would change this verdict"**, re-run **Change Notes**, a 3-line trust footer, and a `Copy for Slack:` summary.
 
 **Rules decide; the model only explains.** Release Gate is comment-only by default (`AUTO_CREATE_FOLLOWUPS=false`)—it recommends with evidence and people decide.
 
-For judge walkthrough instructions, see [JUDGES.md](JUDGES.md). For Stage 1 product decisions and Day 1 Rovo cut-off gates, see [docs/STAGE1_MEMO.md](docs/STAGE1_MEMO.md).
+- Judge guide: [JUDGES.md](JUDGES.md)
+- 10-day build plan & decisions: [docs/BUILD_PLAN.md](docs/BUILD_PLAN.md) · [docs/decisions.md](docs/decisions.md)
+- Automated gate report: [docs/eval_status_report.md](docs/eval_status_report.md)
+- Devpost submission draft: [docs/DEVPOST_SUBMISSION.md](docs/DEVPOST_SUBMISSION.md)
 
 ---
 
@@ -13,13 +16,14 @@ For judge walkthrough instructions, see [JUDGES.md](JUDGES.md). For Stage 1 prod
 ```mermaid
 flowchart LR
     U["Engineering Lead<br/>Assigns Release Epic to @ReleaseGate"] --> J["Jira Cloud<br/>(rovo:agentConnector + jira:projectPage)"]
-    CONF["Confluence Eval & Runbook Pages"] --> TWG["Atlassian Teamwork Graph<br/>(/gateway/api/graphql/twg)"]
+    CONF["Confluence Eval Tables & Runbooks"] --> TWG["Atlassian Teamwork Graph<br/>(/gateway/api/graphql/twg)"]
     GC["Optional Stretch: Forge graph:connector<br/>(@forge/teamwork-graph)"] --> TWG
     J -->|"A2A 1.0 JSON-RPC (message/send or message/stream)<br/>+ FIT + x-forge-oauth-user"| API["FastAPI Forge Remote<br/>(HTTPS Backend)"]
-    API --> FIT["FIT JWKS Verifier &<br/>Injection/SSRF Sanitizer"]
-    FIT --> Rules["Deterministic 4-Class Rules<br/>(GO / RISKY / NO-GO / INSUFFICIENT EVIDENCE)"]
-    API <-->|"User-scoped REST + GraphQL"| TWG
-    Rules --> Gemini["Google Gemini Structured Narration<br/>(Schema Repair + Citation Guard)"]
+    API --> FIT["FIT JWKS Verifier,<br/>Site Rate Limit & Sanitizer"]
+    FIT --> Rules["Verdict Rules v1 (Order 1->4)<br/>NO-GO / INSUFFICIENT EVIDENCE / RISKY / GO"]
+    API <-->|"User-scoped REST + GraphQL + Table Parser"| TWG
+    Rules --> Cit["Citation Validator<br/>(0 Uncited Claims)"]
+    Cit --> Gemini["Google Gemini Structured Narration<br/>(Template Fallback)"]
     Gemini --> ADF["ADF Release Readiness Card<br/>(<=5 Cited Reasons, Change Note, Slack Line)"]
     ADF -->|"Comment Only (Default)"| J
 ```
@@ -28,72 +32,56 @@ flowchart LR
 
 ## Repository Layout
 
-- `JUDGES.md` — 3-minute install, Demo Seeder walkthrough, and the 3 shareable test moments.
-- `docs/STAGE1_MEMO.md` — Aligned Codegeist 2026 memo, challenged assumptions, and Day 1 fallback gate.
-- `forge-app/` — Atlassian Forge app (`rovo:agentConnector`, `jira:projectPage` Demo Seeder, and optional/stretch `graph:connector`). Note: `rovo:mcp` is intentionally omitted.
-- `backend/` — FastAPI A2A (`message/send` + SSE `message/stream`) remote backend, FIT JWKS verifier, sanitizer, 4-class policy engine, Gemini narrator, SQLite task & verdict-history store, `Dockerfile`, `requirements.txt`, `render.yaml`, and `railway.json`.
-- `scripts/smoke_check.ps1` — Verifies `/health` (`200`), unsigned `/a2a/json-rpc` (`401` FIT gate), `< 2s` latency, and optional pytest execution.
+- `JUDGES.md` — 3-minute install, idempotent Demo Seeder walkthrough, and Rovo-off fallback instructions.
+- `docs/` — `BUILD_PLAN.md`, `decisions.md`, `STAGE1_MEMO.md`, `eval_status_report.md`, and `DEVPOST_SUBMISSION.md`.
+- `forge-app/` — Atlassian Forge app (`rovo:agentConnector`, idempotent `jira:projectPage` Demo Seeder + fallback evaluator, and optional/stretch `graph:connector`).
+- `backend/` — FastAPI A2A (`message/send`, SSE `message/stream`, `tasks/get`) remote backend, FIT JWKS verifier, sanitizer, per-site rate limiter, Verdict Rules v1, deterministic Confluence HTML table parser, citation validator, Gemini narrator, SQLite 7-day data-minimization store, `Dockerfile`, `requirements.txt`, `render.yaml`, and `railway.json`.
+- `scripts/` — `seed_atlassian_site.py` (offline fixture verifier & live Jira/Confluence seeder), `run_evals.py` (118-behavior tracker & pytest gate runner), and `smoke_check.ps1` (`/health` + `401` FIT probe).
 
 ---
 
 ## What Data Leaves Atlassian & Security Model
 
-1. **Authentication Boundary:** Every inbound request to FastAPI requires a valid Atlassian **Forge Invocation Token (FIT)** signed by Atlassian's JWKS (`iss == "forge/invocation-token"`, `aud == forge_app_ari`, `5s` clock-skew tolerance). Unsigned/expired tokens return `401`; tampered/wrong-audience/wrong-issuer/HS256 tokens return `403`.
-2. **User-Scoped Permissions (Zero Admin Bypass):** Live reads use `x-forge-oauth-user` (`appUserToken`), never `appSystemToken`, so restricted Jira issues and Confluence pages inaccessible to the invoking user are omitted before LLM narration—and the 3-line trust note discloses that evidence may be incomplete.
-3. **What Goes to Gemini (`LLM_MODE=gemini`):** Only sanitized, bounded policy findings (`reasons`, `what_would_change`, truncated safe text stripped of zero-width Unicode and prompt-injection directives). Secrets, OAuth tokens, and restricted titles are never sent to Gemini or logged.
+1. **Authentication Boundary:** Every inbound request requires a signed Atlassian **Forge Invocation Token (FIT)** verified via JWKS (`iss == "forge/invocation-token"`, `aud == forge_app_ari`, `5s` clock-skew tolerance). Unsigned/expired tokens return `401`; tampered/wrong-audience/wrong-issuer/HS256 tokens return `403`.
+2. **User-Scoped Permissions (Zero Admin Bypass):** Live reads use `x-forge-oauth-user` (`appUserToken`), never `appSystemToken`, so restricted Jira issues and Confluence pages inaccessible to the invoking user are omitted before LLM narration.
+3. **Bounded Narration & 7-Day Purge:** Only sanitized policy findings (`evidence_id`, truncated safe titles, checked statuses, and "what would change" items) reach Gemini (`LLM_MODE=gemini`). Full verdict payloads purge from SQLite after 7 days (`DATA_RETENTION_DAYS=7`) while retaining task state and `evidence_id`s.
 
 ---
 
 ## Automated Evaluation Snapshot
 
-### Verified Local Suite & 30-Release Synthetic Benchmark
-Executed via `python -m pytest -v` (`25/25` passed in `2.96s`) and `scripts/smoke_check.ps1`:
+Executed via `python scripts/run_evals.py` (**31/31 pytest tests passed**), `npm run typecheck` (`tsc --noEmit`), and `scripts/smoke_check.ps1`:
 
-| Category | Verified Checks | Result | Scope & Conditions |
+| Test Suite / Check | Coverage | Observed Result | Notes |
 | :--- | :--- | :--- | :--- |
-| Labeled 30-Release Benchmark | 30 synthetic releases (`8 GO`, `8 RISKY`, `8 NO-GO`, `6 INSUFFICIENT EVIDENCE`) | 30/30 PASSED | **0 of 14 false GO**, **0 uncited claims**, `<= 5` reasons per card, 10/10 repeatability across all 4 classes. |
-| FIT Auth & Startup Guard | 9 tests | 9/9 PASSED | RSA-2048 JWKS verification (`401` unsigned/expired, `403` tampered/wrong aud/iss/HS256, `5s` skew, prod env checks). |
-| A2A, Streaming & Narration | 8 tests | 8/8 PASSED | `message/send`, SSE `message/stream` progress, `GetTask` restart persistence, comment-only default, opt-in follow-up idempotency, `[found via Teamwork Graph]` catch (`INC-77`), `NO-GO -> GO` change note, waiver override, Gemini JSON repair & key guard. |
-| Security, Scale & Resilience | 7 tests | 7/7 PASSED | Non-admin exclusion (`REL-301` hiding `SEC-999` + restricted runbook), prompt-injection & SSRF/XSS sanitization (`REL-201`), 55-issue circular-link truncation, partial Teamwork Graph failure (`REL-501`), kill switch (`503`), spend cap (`429`), user-token check on `LiveAtlassianProvider`. |
-| Live Smoke Probe | 2 checks | 2/2 PASSED | `GET /health -> 200` (`75ms`) and unsigned `POST /a2a/json-rpc -> 401` against running `uvicorn`. |
+| `tests/test_health_and_fit.py` | RSA-2048 JWKS FIT verification, clock skew, prod env validation | **9 / 9 PASSED** | Unsigned/expired -> `401`; tampered/wrong-aud/wrong-iss/HS256 -> `403`. |
+| `tests/test_a2a_and_verdict.py` | A2A `REL-101`, ADF card, Change Note flip, Gemini schema repair | **6 / 6 PASSED** | Comment-only default, idempotent opt-in follow-ups, `INC-77` graph catch. |
+| `tests/test_day3_to_6_hardening.py` | Confluence parser, Rules v1 thresholds, citation validator, rate limit, purge, SLOs | **6 / 6 PASSED** | Per-site `429`, 7-day text purge, crash recovery, 20-issue latency `< 5s`. |
+| `tests/test_labeled_benchmark_and_p0.py` | 30-release synthetic benchmark, SSE streaming, 10x determinism | **3 / 3 PASSED** | **`30/30` exact match**, **`0/14` false GO**, **`0` uncited claims**. |
+| `tests/test_security_and_edge_cases.py` | Non-admin ACLs, prompt-injection/SSRF defense, circular 55-issue scale, kill switch | **7 / 7 PASSED** | Restricted items omitted cleanly; partial graph outage -> `INSUFFICIENT EVIDENCE`. |
+| `forge-app` TypeScript (`tsc --noEmit`) | `src/connector/*`, `src/resolvers/*`, `src/frontend/*` | **PASSED** | `forge lint` pending interactive `forge login`. |
+| Live Smoke Probe (`uvicorn`) | `GET /health` + unsigned `POST /a2a/json-rpc` | **2 / 2 PASSED** | `/health -> 200` (`<= 2s`) and unsigned A2A -> `401`. |
 
-### Stage 3 Hardening Roadmap (Target: Dec 20 Code Freeze)
-- Expand automated + human evaluation coverage to the **118-behavior inventory** (`38 launch-blocking / 44 P0` at `100%`, `56 P1` at `>= 90%`, `18 P2` post-submission) and record live clean-site p50 (`<= 30s`) / p95 (`<= 60s`) latencies after deploying `forge-app/` to an Atlassian Cloud developer site.
+See [docs/eval_status_report.md](docs/eval_status_report.md) for the live-site and human-check items required before final Codegeist submission.
 
 ---
 
-## Local Verification & Smoke Check
+## Local Verification & Seeding
 
-Run the end-to-end verification suite (pytest + live `uvicorn` smoke probes):
+Run the 118-behavior eval runner & pytest suite:
+
+```powershell
+python d:\atlessian\scripts\run_evals.py
+```
+
+Run the live HTTP smoke check (plus pytest):
 
 ```powershell
 pwsh -File d:\atlessian\scripts\smoke_check.ps1 -RunTests
 ```
 
-Check a live hosted HTTPS backend:
+Verify local demo & 30-release fixtures (or seed a live Atlassian Cloud site):
 
 ```powershell
-pwsh -File d:\atlessian\scripts\smoke_check.ps1 -BaseUrl https://your-backend.onrender.com
-```
-
----
-
-## Production Hosting & Forge Setup
-
-### 1. Deploy FastAPI Backend (`backend/`)
-- **Docker:** `docker build -t release-gate-backend ./backend && docker run -p 8000:8000 -v release_gate_data:/data --env-file ./backend/.env release-gate-backend`
-- **Render / Railway:** Configurations in [backend/render.yaml](backend/render.yaml) and [backend/railway.json](backend/railway.json) mount `/data` for persistent SQLite (`SQLITE_DB_PATH=/data/release_gate.db`) and probe `/health`.
-- Set `APP_ENV=production`, `PROVIDER_MODE=live`, `LLM_MODE=gemini`, `FORGE_APP_ID`, and `GEMINI_API_KEY`.
-
-### 2. Register & Deploy Forge App (`forge-app/`)
-```powershell
-npm install -g @forge/cli
-forge login
-cd d:\atlessian\forge-app
-npm install
-forge register
-# Update remotes[0].baseUrl in forge-app/manifest.yml with your HTTPS backend URL
-npm run check
-forge deploy
-forge install
+python d:\atlessian\scripts\seed_atlassian_site.py --generate-labeled-only
 ```
