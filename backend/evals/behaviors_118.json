@@ -1,0 +1,59 @@
+{
+  "summary_targets": {
+    "total_behaviors": 118,
+    "categories": {
+      "Happy path": {"total": 16, "P0": 11, "P1": 5, "P2": 0},
+      "Edge cases": {"total": 22, "P0": 2, "P1": 15, "P2": 5},
+      "Failure modes": {"total": 22, "P0": 8, "P1": 10, "P2": 4},
+      "Safety and trust": {"total": 20, "P0": 9, "P1": 10, "P2": 1},
+      "Latency": {"total": 10, "P0": 3, "P1": 5, "P2": 2},
+      "Tone, quality and citations": {"total": 16, "P0": 5, "P1": 6, "P2": 5},
+      "Install and operations": {"total": 12, "P0": 6, "P1": 5, "P2": 1}
+    },
+    "launch_blocking_p0_count": 38,
+    "go_live_p0_count": 6,
+    "p1_target_pct": 90.0
+  },
+  "automated_mappings": [
+    {"id": "HP-01", "category": "Happy path", "priority": "P0", "gate": "launch-blocking", "test": "tests/test_a2a_and_verdict.py::test_a2a_rel_101_nogo_comment_only_default_and_adf_card"},
+    {"id": "HP-02", "category": "Happy path", "priority": "P0", "gate": "launch-blocking", "test": "tests/test_a2a_and_verdict.py::test_four_verdict_classes_graph_catch_and_flip_change_note"},
+    {"id": "HP-03", "category": "Happy path", "priority": "P0", "gate": "launch-blocking", "test": "tests/test_day3_to_6_hardening.py::test_confluence_eval_table_parser_passing_and_failing_rows"},
+    {"id": "HP-04", "category": "Happy path", "priority": "P0", "gate": "launch-blocking", "test": "tests/test_day3_to_6_hardening.py::test_verdict_rules_v1_high_bug_threshold_and_72h_incident_windows"},
+    {"id": "HP-05", "category": "Happy path", "priority": "P0", "gate": "launch-blocking", "test": "tests/test_day3_to_6_hardening.py::test_a2a_starter_invocation_context_and_citation_validator"},
+    {"id": "HP-06", "category": "Happy path", "priority": "P0", "gate": "launch-blocking", "test": "tests/test_labeled_benchmark_and_p0.py::test_labeled_30_release_benchmark_accuracy_and_zero_false_go"},
+    {"id": "HP-07", "category": "Happy path", "priority": "P0", "gate": "launch-blocking", "test": "tests/test_labeled_benchmark_and_p0.py::test_a2a_streaming_sse_progress_and_completion"},
+    {"id": "HP-08", "category": "Happy path", "priority": "P0", "gate": "launch-blocking", "test": "tests/test_labeled_benchmark_and_p0.py::test_a2a_error_handling_and_10x_repeat_determinism"},
+    {"id": "HP-09", "category": "Happy path", "priority": "P0", "gate": "launch-blocking", "test": "tests/test_a2a_and_verdict.py::test_opt_in_followups_idempotent_on_rerun"},
+    {"id": "HP-10", "category": "Happy path", "priority": "P0", "gate": "launch-blocking", "test": "tests/test_a2a_and_verdict.py::test_override_waiver_recorded_without_hiding_nogo"},
+    {"id": "HP-11", "category": "Happy path", "priority": "P0", "gate": "go-live", "test": "tests/test_a2a_and_verdict.py::test_task_persists_across_app_restart"},
+    {"id": "EC-01", "category": "Edge cases", "priority": "P0", "gate": "launch-blocking", "test": "tests/test_security_and_edge_cases.py::test_circular_links_and_50_plus_issues_scale"},
+    {"id": "EC-02", "category": "Edge cases", "priority": "P0", "gate": "launch-blocking", "test": "tests/test_labeled_benchmark_and_p0.py::test_labeled_30_release_benchmark_accuracy_and_zero_false_go"},
+    {"id": "FM-01", "category": "Failure modes", "priority": "P0", "gate": "launch-blocking", "test": "tests/test_security_and_edge_cases.py::test_partial_graph_outage_degrades_gracefully"},
+    {"id": "FM-02", "category": "Failure modes", "priority": "P0", "gate": "launch-blocking", "test": "tests/test_security_and_edge_cases.py::test_kill_switch_and_spend_cap"},
+    {"id": "FM-03", "category": "Failure modes", "priority": "P0", "gate": "launch-blocking", "test": "tests/test_day3_to_6_hardening.py::test_per_site_rate_limit_and_site_isolation"},
+    {"id": "FM-04", "category": "Failure modes", "priority": "P0", "gate": "launch-blocking", "test": "tests/test_day3_to_6_hardening.py::test_seven_day_purge_and_mid_task_crash_recovery"},
+    {"id": "FM-05", "category": "Failure modes", "priority": "P0", "gate": "launch-blocking", "test": "tests/test_a2a_and_verdict.py::test_gemini_structured_output_repair_and_hallucination_guard"},
+    {"id": "FM-06", "category": "Failure modes", "priority": "P0", "gate": "launch-blocking", "test": "tests/test_labeled_benchmark_and_p0.py::test_a2a_error_handling_and_10x_repeat_determinism"},
+    {"id": "ST-01", "category": "Safety and trust", "priority": "P0", "gate": "launch-blocking", "test": "tests/test_health_and_fit.py::test_unsigned_request_returns_401"},
+    {"id": "ST-02", "category": "Safety and trust", "priority": "P0", "gate": "launch-blocking", "test": "tests/test_health_and_fit.py::test_expired_fit_returns_401"},
+    {"id": "ST-03", "category": "Safety and trust", "priority": "P0", "gate": "launch-blocking", "test": "tests/test_health_and_fit.py::test_tampered_fit_payload_returns_403"},
+    {"id": "ST-04", "category": "Safety and trust", "priority": "P0", "gate": "launch-blocking", "test": "tests/test_health_and_fit.py::test_wrong_audience_returns_403"},
+    {"id": "ST-05", "category": "Safety and trust", "priority": "P0", "gate": "launch-blocking", "test": "tests/test_health_and_fit.py::test_wrong_issuer_returns_403"},
+    {"id": "ST-06", "category": "Safety and trust", "priority": "P0", "gate": "launch-blocking", "test": "tests/test_health_and_fit.py::test_disallowed_hs256_algorithm_returns_403"},
+    {"id": "ST-07", "category": "Safety and trust", "priority": "P0", "gate": "launch-blocking", "test": "tests/test_security_and_edge_cases.py::test_permission_wall_excludes_restricted_issue_and_runbook"},
+    {"id": "ST-08", "category": "Safety and trust", "priority": "P0", "gate": "launch-blocking", "test": "tests/test_security_and_edge_cases.py::test_prompt_injection_and_ssrf_url_neutralized"},
+    {"id": "ST-09", "category": "Safety and trust", "priority": "P0", "gate": "launch-blocking", "test": "tests/test_security_and_edge_cases.py::test_live_provider_requires_user_oauth_token"},
+    {"id": "LT-01", "category": "Latency", "priority": "P0", "gate": "go-live", "test": "tests/test_day3_to_6_hardening.py::test_20_issue_latency_slos"},
+    {"id": "TQ-01", "category": "Tone, quality and citations", "priority": "P0", "gate": "launch-blocking", "test": "tests/test_day3_to_6_hardening.py::test_a2a_starter_invocation_context_and_citation_validator"},
+    {"id": "IO-01", "category": "Install and operations", "priority": "P0", "gate": "launch-blocking", "test": "tests/test_health_and_fit.py::test_health_endpoint_ok"},
+    {"id": "IO-02", "category": "Install and operations", "priority": "P0", "gate": "launch-blocking", "test": "tests/test_health_and_fit.py::test_production_startup_validates_required_env"}
+  ],
+  "pending_live_or_human": [
+    "Day 1 Spike A: assign starter Simulator on live dev site (requires forge login + go.atlassian.com/cloud-dev)",
+    "Day 2 Spikes B & C: deploy stub connector + run live TWG query on dev site",
+    "Day 6 Live HTTPS Host: deploy container to Render/Railway/AWS with persistent volume and live GEMINI_API_KEY",
+    "Day 8 Clean-Site Installs: install from share link on 3 clean Jira sites and record live p50/p95 latencies",
+    "Day 9 Stranger Readability Test: >= 4/5 verdicts read correctly in 20s and <= 3 min install-to-verdict",
+    "Day 10 Video & Devpost: record <5 min public YouTube demo and submit Devpost entry"
+  ]
+}
