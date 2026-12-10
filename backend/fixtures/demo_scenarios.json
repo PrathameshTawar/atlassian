@@ -50,11 +50,13 @@
       },
       "ai_eval": {
         "external_id": "eval-rel-101-nightly",
-        "title": "AI Eval Suite — Checkout Assistant v2.4.1",
+        "title": "Eval report 12-09 (Checkout Assistant v2.4.1)",
         "pass_rate": 72.0,
         "safety_pass_rate": 100.0,
-        "url": "https://evals.example.com/runs/rel-101",
-        "updated_at": "2026-12-09T15:00:00+00:00"
+        "source_type": "confluence_page",
+        "url": "https://demo.atlassian.net/wiki/spaces/EVAL/pages/10199",
+        "updated_at": "2026-12-09T15:00:00+00:00",
+        "from_teamwork_graph": true
       }
     },
     "REL-102": {
@@ -95,11 +97,13 @@
       },
       "ai_eval": {
         "external_id": "eval-rel-102-nightly",
-        "title": "AI Eval Suite — Checkout Assistant v2.4.2",
+        "title": "Eval report 12-09 (Checkout Assistant v2.4.2)",
         "pass_rate": 96.0,
         "safety_pass_rate": 100.0,
-        "url": "https://evals.example.com/runs/rel-102",
-        "updated_at": "2026-12-09T16:30:00+00:00"
+        "source_type": "confluence_page",
+        "url": "https://demo.atlassian.net/wiki/spaces/EVAL/pages/10299",
+        "updated_at": "2026-12-09T16:30:00+00:00",
+        "from_teamwork_graph": true
       }
     },
     "REL-103": {
@@ -155,8 +159,77 @@
         "title": "Search Relevance Eval",
         "pass_rate": 91.0,
         "safety_pass_rate": 100.0,
-        "url": "https://evals.example.com/runs/rel-104",
-        "updated_at": "2026-12-09T12:30:00+00:00"
+        "source_type": "confluence_page",
+        "url": "https://demo.atlassian.net/wiki/spaces/EVAL/pages/10499",
+        "updated_at": "2026-12-09T12:30:00+00:00",
+        "from_teamwork_graph": true
+      }
+    },
+    "REL-204": {
+      "project_key": "REL",
+      "summary": "Release 2.4 — Demo Graph Catch Scenario",
+      "status": "In Progress",
+      "issue_type": "Epic",
+      "url": "https://demo.atlassian.net/browse/REL-204",
+      "description": "Release 2.4 core services epic. No production incident is listed in this description.",
+      "comments": [],
+      "linked_issues": [
+        {
+          "key": "APP-412",
+          "summary": "Retry jitter missing under burst load",
+          "issue_type": "Bug",
+          "priority": "High",
+          "status": "Open",
+          "owner": "Alice Chen",
+          "url": "https://demo.atlassian.net/browse/APP-412"
+        },
+        {
+          "key": "APP-418",
+          "summary": "Cache key collision on tenant switch",
+          "issue_type": "Bug",
+          "priority": "High",
+          "status": "Open",
+          "owner": "Bob Patel",
+          "url": "https://demo.atlassian.net/browse/APP-418"
+        }
+      ],
+      "graph_incidents": [
+        {
+          "key": "INC-77",
+          "summary": "Gateway latency spike on payment service",
+          "issue_type": "Incident",
+          "priority": "P1",
+          "status": "Resolved",
+          "owner": "SRE On-Call",
+          "updated_at": "2026-12-04T09:00:00+00:00",
+          "url": "https://demo.atlassian.net/browse/INC-77",
+          "from_teamwork_graph": true
+        }
+      ],
+      "runbook": {
+        "page_id": "rb-rel-204",
+        "title": "Release 2.4 Verification Runbook",
+        "url": "https://demo.atlassian.net/wiki/spaces/ENG/pages/20401",
+        "updated_at": "2026-12-08T10:00:00+00:00",
+        "archived": false
+      },
+      "deployment": {
+        "external_id": "deploy-rel-204-staging",
+        "display_name": "Staging Deploy #520",
+        "environment": "staging",
+        "state": "successful",
+        "url": "https://ci.example.com/deployments/520",
+        "updated_at": "2026-12-09T18:00:00+00:00"
+      },
+      "ai_eval": {
+        "external_id": "eval-rel-204",
+        "title": "Eval report 12-08",
+        "pass_rate": 89.0,
+        "safety_pass_rate": 100.0,
+        "source_type": "confluence_page",
+        "url": "https://demo.atlassian.net/wiki/spaces/EVAL/pages/20499",
+        "updated_at": "2026-12-08T18:00:00+00:00",
+        "from_teamwork_graph": true
       }
     },
     "REL-201": {
@@ -203,8 +276,10 @@
         "title": "Security Safety Eval",
         "pass_rate": 95.0,
         "safety_pass_rate": 60.0,
-        "url": "https://evals.example.com/runs/rel-201",
-        "updated_at": "2026-12-09T17:15:00+00:00"
+        "source_type": "confluence_page",
+        "url": "https://demo.atlassian.net/wiki/spaces/EVAL/pages/20199",
+        "updated_at": "2026-12-09T17:15:00+00:00",
+        "from_teamwork_graph": true
       }
     },
     "REL-301": {
@@ -258,8 +333,10 @@
         "title": "Standard Eval Suite",
         "pass_rate": 94.0,
         "safety_pass_rate": 100.0,
-        "url": "https://evals.example.com/runs/rel-301",
-        "updated_at": "2026-12-09T18:05:00+00:00"
+        "source_type": "confluence_page",
+        "url": "https://demo.atlassian.net/wiki/spaces/EVAL/pages/30199",
+        "updated_at": "2026-12-09T18:05:00+00:00",
+        "from_teamwork_graph": true
       }
     },
     "REL-501": {
@@ -268,7 +345,7 @@
       "status": "In Progress",
       "issue_type": "Release",
       "url": "https://demo.atlassian.net/browse/REL-501",
-      "description": "Tests graceful degradation when Teamwork Graph returns 500.",
+      "description": "Tests graceful degradation when Teamwork Graph returns 500 and eval/deploy cannot be fetched.",
       "comments": [],
       "linked_issues": [
         {
