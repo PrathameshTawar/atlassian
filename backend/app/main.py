@@ -17,6 +17,7 @@ from app.engine.verdict_engine import VerdictEngine
 from app.models.a2a import JsonRpcError, JsonRpcRequest, JsonRpcResponse, extract_issue_context
 from app.models.verdict import ReleaseGateVerdict
 from app.security.fit_auth import FITContext, FITVerifier
+from app.security.rate_limit import SiteRateLimiter
 from app.storage.task_store import TaskStore
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -24,7 +25,7 @@ logger = logging.getLogger("release_gate.api")
 
 
 class DirectEvaluateRequest(BaseModel):
-    issue_key: str = Field(min_length=3, max_length=64)
+    issue_key: str = Field(min_length=1, max_length=64)
     invoking_user: str | None = None
     post_comment: bool = True
     create_follow_up_tasks: bool | None = None
@@ -48,15 +49,20 @@ def create_app(
     cfg.validate_startup()
 
     store = TaskStore(cfg.sqlite_db_path)
+    store.recover_interrupted_tasks()
+    store.purge_expired_task_payloads(cfg.data_retention_days)
+
     resolved_provider: AtlassianProvider = provider or (
         LiveAtlassianProvider(cfg) if cfg.provider_mode == "live" else FixtureAtlassianProvider(cfg)
     )
     verifier = FITVerifier(cfg, jwks_fetcher=jwks_fetcher)
+    rate_limiter = SiteRateLimiter(cfg.per_site_rate_limit_per_minute)
     engine = VerdictEngine(
         settings=cfg,
         provider=resolved_provider,
         store=store,
         gemini_client=gemini_client,
+        rate_limiter=rate_limiter,
     )
 
     @asynccontextmanager
@@ -68,13 +74,14 @@ def create_app(
 
     app = FastAPI(
         title="Release Gate Remote Agent",
-        version="0.2.0",
+        version="0.3.0",
         lifespan=lifespan,
     )
     app.state.settings = cfg
     app.state.store = store
     app.state.provider = resolved_provider
     app.state.verifier = verifier
+    app.state.rate_limiter = rate_limiter
     app.state.engine = engine
 
     async def require_fit(request: Request) -> FITContext:
@@ -88,6 +95,7 @@ def create_app(
             "llm_mode": cfg.llm_mode,
             "rules_version": cfg.rules_version,
             "auto_create_followups": cfg.auto_create_followups,
+            "data_retention_days": cfg.data_retention_days,
             "today_spend_usd": round(store.get_today_spend(), 4),
             "daily_spend_cap_usd": cfg.daily_spend_cap_usd,
         }
@@ -135,8 +143,16 @@ def create_app(
                 error=JsonRpcError(code=-32601, message=f"Unsupported A2A method '{method}'."),
             )
 
-        issue_key, user_hint, _ = extract_issue_context(rpc.params)
-        if not issue_key:
+        extracted = extract_issue_context(rpc.params)
+        if extracted.work_item_restricted:
+            return JsonRpcResponse(
+                id=rpc.id,
+                error=JsonRpcError(
+                    code=-32003,
+                    message="Work item context is restricted for the invoking user.",
+                ),
+            )
+        if not extracted.issue_key:
             return JsonRpcResponse(
                 id=rpc.id,
                 error=JsonRpcError(
@@ -145,7 +161,8 @@ def create_app(
                 ),
             )
 
-        invoking_user = fit_ctx.principal_account_id or user_hint or "anonymous-user"
+        issue_key = extracted.issue_key
+        invoking_user = fit_ctx.principal_account_id or extracted.user_hint or "anonymous-user"
         task_id = f"task-{uuid.uuid4().hex[:12]}"
         context_id = str(
             (rpc.params.get("message") or {}).get("contextId")
@@ -210,6 +227,7 @@ def create_app(
                     context_id=context_id,
                     release_key=issue_key,
                     state="TASK_STATE_COMPLETED",
+                    evidence_ids=verdict.retrieved_evidence_ids,
                     result=verdict_dict,
                 )
                 done_event = {
@@ -262,6 +280,7 @@ def create_app(
             context_id=context_id,
             release_key=issue_key,
             state="TASK_STATE_COMPLETED",
+            evidence_ids=verdict.retrieved_evidence_ids,
             result=verdict_dict,
         )
 
@@ -314,6 +333,11 @@ def create_app(
         if not task:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found.")
         return task
+
+    @app.post("/api/v1/maintenance/purge")
+    async def purge_expired(_: FITContext = Depends(require_fit)) -> dict[str, Any]:
+        purged = store.purge_expired_task_payloads(cfg.data_retention_days)
+        return {"purged_payloads": purged, "retention_days": cfg.data_retention_days}
 
     @app.post("/api/v1/demo/seed")
     async def demo_seed(
