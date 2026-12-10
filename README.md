@@ -50,17 +50,17 @@ flowchart LR
 
 ## Automated Evaluation Snapshot
 
-Executed via `python scripts/run_evals.py` (**34/34 pytest tests passed**), `npm run typecheck` (`tsc --noEmit`), and `scripts/smoke_check.ps1`:
+Executed via `python scripts/run_evals.py` (**35/35 pytest tests passed**), `npm run typecheck` (`tsc --noEmit`), and `scripts/smoke_check.ps1`:
 
 | Test Suite / Check | Coverage | Observed Result | Notes |
 | :--- | :--- | :--- | :--- |
 | `tests/test_health_and_fit.py` | RSA-2048 JWKS FIT verification, clock skew, prod env validation | **9 / 9 PASSED** | Unsigned/expired -> `401`; tampered/wrong-aud/wrong-iss/HS256 -> `403`. |
 | `tests/test_a2a_and_verdict.py` | A2A `REL-101`, ADF card, Change Note flip, Gemini schema repair | **6 / 6 PASSED** | Comment-only default, idempotent opt-in follow-ups, `INC-77` graph catch. |
-| `tests/test_day3_to_6_hardening.py` | Confluence `<time>` parser, Rules v1, A2A v1.0, TWG + `INC-77`, Day 5 Gemini guards & multi-site flip, citation validator, rate limit, purge, SLOs | **9 / 9 PASSED** | Gemini timeout & metric/URL fallback, `RISKY -> GO` Change Note, site history isolation, SSE `X-Accel-Buffering: no`. |
+| `tests/test_day3_to_6_hardening.py` | Confluence `<time>`, Rules v1, A2A v1.0, TWG + `INC-77`, Day 5 guards, Day 6 WAL + `/healthz` + shutdown recovery | **10 / 10 PASSED** | WAL SQLite + `ping()`, clean shutdown recovery, 6h purge loop, `RISKY -> GO` Change Note, SSE `X-Accel-Buffering: no`. |
 | `tests/test_labeled_benchmark_and_p0.py` | 30-release synthetic benchmark, SSE streaming, 10x determinism | **3 / 3 PASSED** | **`30/30` exact match**, **`0/14` false GO**, **`0` uncited claims**. |
 | `tests/test_security_and_edge_cases.py` | Non-admin ACLs, prompt-injection/SSRF defense, circular 55-issue scale, kill switch | **7 / 7 PASSED** | Restricted items omitted cleanly; partial graph outage -> `INSUFFICIENT EVIDENCE`. |
 | `forge-app` TypeScript (`tsc --noEmit`) | `src/connector/*`, `src/resolvers/*`, `src/frontend/*` | **PASSED** | `forge lint` pending interactive `forge login`. |
-| Live Smoke Probe (`uvicorn`) | `GET /health` + unsigned `POST /a2a/json-rpc` | **2 / 2 PASSED** | `/health -> 200` (`<= 2s`) and unsigned A2A -> `401`. |
+| Live Smoke Probe (`uvicorn`) | `GET /health`, `GET /healthz`, unsigned `POST /a2a/json-rpc` | **3 / 3 PASSED** | `/health -> 200` (`<= 2s`), `/healthz -> 204`, unsigned A2A -> `401`. |
 
 See [docs/eval_status_report.md](docs/eval_status_report.md) for the live-site and human-check items required before final Codegeist submission.
 
