@@ -156,7 +156,7 @@ async def test_partial_graph_outage_degrades_gracefully(
     # Without eval or deploy due to partial graph failure, refuses to guess -> INSUFFICIENT EVIDENCE
     assert body["verdict"] == "INSUFFICIENT EVIDENCE"
     assert body["confidence"] == "low"
-    assert any("Partial Teamwork Graph read failure" in w for w in body["warnings"])
+    assert any("Teamwork Graph query incomplete" in w for w in body["warnings"])
 
 
 async def test_kill_switch_and_spend_cap(app_factory, rsa_keypair) -> None:
