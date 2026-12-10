@@ -20,7 +20,6 @@ async def test_permission_wall_excludes_restricted_issue_and_runbook(
     regular_fit = sign_fit_token(private_key, principal="regular-user")
     admin_fit = sign_fit_token(private_key, principal="admin-user")
 
-    # Regular user must NOT see SEC-999 or restricted runbook title/key/summary anywhere
     r_regular = await client.post(
         "/api/v1/evaluate",
         headers={"Authorization": f"Bearer {regular_fit}"},
@@ -32,8 +31,8 @@ async def test_permission_wall_excludes_restricted_issue_and_runbook(
     assert "CONFIDENTIAL_MERGER_SECRET_TOKEN_ROTATION" not in raw_json
     assert "CONFIDENTIAL_BOARD_ACQUISITION_RUNBOOK" not in raw_json
     assert r_regular.json()["verdict"] == "RISKY"
+    assert r_regular.json()["confidence"] == "low"
 
-    # Admin user with permission sees SEC-999 and gets NO-GO
     r_admin = await client.post(
         "/api/v1/evaluate",
         headers={"Authorization": f"Bearer {admin_fit}"},
@@ -123,7 +122,8 @@ async def test_circular_links_and_50_plus_issues_scale(app_factory, rsa_keypair)
             "title": "Scale Eval",
             "pass_rate": 92.0,
             "safety_pass_rate": 100.0,
-            "url": "https://evals.example.com/runs/scale",
+            "source_type": "confluence_page",
+            "url": "https://demo.atlassian.net/wiki/spaces/EVAL/pages/555",
             "updated_at": "2026-12-09T10:00:00+00:00",
         },
     }
@@ -153,7 +153,9 @@ async def test_partial_graph_outage_degrades_gracefully(
     )
     assert resp.status_code == 200
     body = resp.json()
-    assert body["verdict"] == "RISKY"
+    # Without eval or deploy due to partial graph failure, refuses to guess -> INSUFFICIENT EVIDENCE
+    assert body["verdict"] == "INSUFFICIENT EVIDENCE"
+    assert body["confidence"] == "low"
     assert any("Partial Teamwork Graph read failure" in w for w in body["warnings"])
 
 
