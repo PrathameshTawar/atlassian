@@ -5,7 +5,7 @@
 app:
   id: ari:cloud:ecosystem::app/00000000-0000-0000-0000-000000000000
   runtime:
-    name: nodejs22.x
+    name: nodejs24.x
 
 modules:
   rovo:agentConnector:
@@ -83,6 +83,9 @@ remotes:
     baseUrl: https://release-gate.example.com
     operations:
       - compute
+    auth:
+      appUserToken:
+        enabled: true
 
 resources:
   - key: connector-icon-light
@@ -98,6 +101,7 @@ permissions:
     - read:jira-work
     - write:jira-work
     - read:confluence-content.summary
+    - read:page:confluence
     - read:graph:issue:jira
     - read:graph:page:confluence
     - read:graph:deployment:external
