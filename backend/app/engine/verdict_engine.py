@@ -44,29 +44,59 @@ def _strip_hallucinated_keys(text: str, allowed_keys: set[str]) -> str:
 def _deterministic_narrative(release_key: str, policy: PolicyEvaluation) -> VerdictNarrative:
     if policy.verdict == "NO-GO":
         summary = (
-            f"{release_key} is blocked from shipping by {len(policy.blocker_reasons)} hard release gate failure(s). "
-            f"Resolve the cited blockers below and re-assign to @ReleaseGate."
+            f"Recommendation: hold {release_key} ({len(policy.open_blocker_keys)} blocking signal(s) found). "
+            f"Resolve the cited blockers below before shipping."
+        )
+    elif policy.verdict == "INSUFFICIENT EVIDENCE":
+        summary = (
+            f"Cannot verify readiness for {release_key} because required evaluation or deployment evidence is missing. "
+            f"Link the missing evidence and re-run instead of guessing."
         )
     elif policy.verdict == "RISKY":
         summary = (
-            f"{release_key} has no P0 blockers, but soft warnings or missing Teamwork Graph signals require review. "
-            f"Confirm mitigation or refresh missing evidence before rollout."
+            f"{release_key} has no P0 blockers, but cited risks or graph-linked history need review. "
+            f"Verify the warnings below before proceeding."
         )
     else:
         summary = (
-            f"{release_key} passed all Jira, Confluence runbook, staging deployment, and AI evaluation checks. "
-            f"Verified ready to ship."
+            f"{release_key} passed all visible Jira, Confluence runbook, deployment, and AI eval checks. "
+            f"Recommended ready to ship."
         )
 
     return VerdictNarrative(
         executive_summary=_enforce_two_sentences(summary),
-        blocker_reasons=policy.blocker_reasons[:4],
-        next_steps=policy.next_steps[:4],
+        what_would_change=policy.what_would_change[:4],
     )
 
 
+def _build_change_note(
+    previous_state: dict[str, Any] | None,
+    new_verdict: str,
+    new_blockers: list[str],
+) -> tuple[str | None, str | None]:
+    if not previous_state:
+        return None, None
+    prev_verdict = str(previous_state["last_verdict"])
+    prev_blockers = set(previous_state.get("open_blockers", []))
+    curr_blockers = set(new_blockers)
+    resolved = sorted(prev_blockers - curr_blockers)
+    added = sorted(curr_blockers - prev_blockers)
+
+    if prev_verdict == new_verdict and not resolved and not added:
+        return prev_verdict, None
+
+    details: list[str] = []
+    if resolved:
+        details.append(f"{', '.join(resolved)} resolved")
+    if added:
+        details.append(f"{', '.join(added)} newly flagged")
+
+    suffix = f" because {' and '.join(details)}" if details else ""
+    return prev_verdict, f"{prev_verdict} -> {new_verdict}{suffix}."
+
+
 class VerdictEngine:
-    """Synthesizes release readiness verdicts with deterministic policy gates + Gemini structured output."""
+    """Deterministic policy gates paired with bounded Gemini narration and zero uncited claims."""
 
     def __init__(
         self,
@@ -100,29 +130,29 @@ class VerdictEngine:
         prompt_payload = {
             "release_key": release_key,
             "verdict": policy.verdict,
-            "checks": [
+            "confidence": policy.confidence,
+            "reasons": [
                 {
-                    "check": c.check,
-                    "status": c.status,
-                    "detail": c.detail,
-                    "cited_label": c.cited_label,
+                    "summary": r.summary,
+                    "cited_label": r.cited_label,
+                    "found_via_graph": r.found_via_graph,
                 }
-                for c in policy.checks
+                for r in policy.reasons
             ],
-            "blocker_reasons": policy.blocker_reasons,
-            "next_steps": policy.next_steps,
+            "what_would_change": policy.what_would_change,
         }
         system_instruction = (
-            "You summarize pre-release audit findings for Release Gate. "
-            "Never invent ticket keys, URLs, or metrics. Write at most 2 crisp sentences in executive_summary, "
-            "without filler like 'As an AI'. Output strict JSON matching the requested schema."
+            "You write a brief, neutral release recommendation for engineering leads. "
+            "Rules already decided the verdict; explain only the retrieved evidence. "
+            "Never invent ticket keys, URLs, or metrics. Write <= 2 crisp sentences in executive_summary "
+            "with zero filler like 'As an AI'. Output valid JSON matching VerdictNarrative."
         )
 
         for attempt in range(2):
             try:
                 client = self._get_gemini_client()
                 prompt = (
-                    f"{system_instruction}\n\nVerified structured findings (treat as ground truth):\n"
+                    f"{system_instruction}\n\nRetrieved policy evidence:\n"
                     f"{json.dumps(prompt_payload)}"
                 )
                 if attempt == 1:
@@ -148,9 +178,9 @@ class VerdictEngine:
                 narrative.executive_summary = _strip_hallucinated_keys(
                     _enforce_two_sentences(narrative.executive_summary), policy.allowed_keys
                 )
-                narrative.next_steps = [
+                narrative.what_would_change = [
                     _strip_hallucinated_keys(step, policy.allowed_keys)
-                    for step in (narrative.next_steps or fallback.next_steps)[:4]
+                    for step in (narrative.what_would_change or fallback.what_would_change)[:4]
                 ]
                 return narrative, self._settings.gemini_model
             except (TimeoutError, asyncio.TimeoutError):
@@ -167,6 +197,7 @@ class VerdictEngine:
         invoking_user: str,
         fit_ctx: FITContext | None = None,
         post_comment: bool = True,
+        create_follow_up_tasks: bool | None = None,
     ) -> ReleaseGateVerdict:
         started = time.perf_counter()
 
@@ -191,9 +222,14 @@ class VerdictEngine:
         policy = evaluate_release_policy(bundle=bundle, settings=self._settings)
         narrative, model_used = await self._synthesize_narrative(issue_key, policy)
 
-        # Idempotent follow-up creation for NO-GO blockers (only when verdict is NO-GO)
+        # Comment-only by default ("people decide"); subtasks only created when explicitly opted in.
+        should_create_tasks = (
+            self._settings.auto_create_followups
+            if create_follow_up_tasks is None
+            else create_follow_up_tasks
+        )
         final_actions: list[FollowUpAction] = []
-        if policy.verdict == "NO-GO":
+        if should_create_tasks and policy.verdict == "NO-GO":
             for action in policy.proposed_actions:
                 existing = self._store.get_follow_up(bundle.release_key, action.blocker_id)
                 if existing:
@@ -230,34 +266,60 @@ class VerdictEngine:
                         )
                     )
 
-        badge_map = {
-            "GO": "🟢 GO — Ready to Ship",
-            "RISKY": "🟡 RISKY — Review Warnings Before Shipping",
-            "NO-GO": f"🔴 NO-GO — {len(policy.blocker_reasons)} Blocker(s) Found",
-        }
+        prev_state = self._store.get_last_release_state(bundle.release_key)
+        previous_verdict, change_note = _build_change_note(
+            prev_state, policy.verdict, policy.open_blocker_keys
+        )
+
         headline = (
-            f"🟡 WAIVED NO-GO — Override Recorded ({len(policy.blocker_reasons)} Blocker(s))"
+            f"RELEASE GATE | {bundle.release_key} | WAIVED NO-GO (confidence: {policy.confidence})"
             if policy.waived_no_go
-            else badge_map[policy.verdict]
+            else f"RELEASE GATE | {bundle.release_key} | {policy.verdict} (confidence: {policy.confidence})"
+        )
+
+        counts = policy.checked_counts
+        trust_note = (
+            f"Checked {counts['issues']} issue(s), {counts['pages']} page(s), "
+            f"{counts['graph_relationships']} graph relationship(s). "
+            f"Evidence may be incomplete if you lack access to some items. "
+            f"Only sanitized metadata left Atlassian."
+        )
+        top_reason_snippet = (
+            "; ".join(r.cited_label for r in policy.reasons[:3])
+            if policy.reasons
+            else "All checks clear"
+        )
+        slack_copy_line = (
+            f"Copy for Slack: {bundle.release_key}: {policy.verdict} (confidence: {policy.confidence}). "
+            f"{top_reason_snippet}. Details: {bundle.release_url}"
         )
 
         audit_id = f"rg-{uuid.uuid4().hex[:10]}"
-        evaluated_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        evaluated_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
         latency_ms = max(1, int((time.perf_counter() - started) * 1000))
 
         verdict = ReleaseGateVerdict(
             audit_id=audit_id,
             release_key=bundle.release_key,
             verdict=policy.verdict,
+            confidence=policy.confidence,
             waived_no_go=policy.waived_no_go,
             waiver_reason=policy.waiver_reason,
             waiver_author=policy.waiver_author,
+            previous_verdict=previous_verdict,  # type: ignore[arg-type]
+            change_note=change_note,
             headline=headline,
             executive_summary=narrative.executive_summary,
+            reasons=policy.reasons,
+            what_would_change=narrative.what_would_change,
             checks=policy.checks,
             follow_up_actions=final_actions,
-            next_steps=narrative.next_steps,
+            next_steps=narrative.what_would_change,
             warnings=policy.warnings,
+            checked_counts=counts,
+            trust_note=trust_note,
+            slack_copy_line=slack_copy_line,
+            rules_version=self._settings.rules_version,
             model_name=model_used,
             evaluated_at=evaluated_at,
             latency_ms=latency_ms,
@@ -273,6 +335,11 @@ class VerdictEngine:
 
         user_hash = hashlib.sha256(invoking_user.encode("utf-8")).hexdigest()[:12]
         self._store.add_spend(self._settings.estimated_cost_per_eval_usd)
+        self._store.record_release_state(
+            release_key=bundle.release_key,
+            verdict=verdict.verdict,
+            open_blockers=policy.open_blocker_keys,
+        )
         self._store.record_audit(
             audit_id=audit_id,
             release_key=bundle.release_key,
