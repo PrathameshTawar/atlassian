@@ -20,11 +20,10 @@ modules:
       protocols:
         agent2Agent:
           version: "1.0"
-          # Remote backend supports both message/send (false) and SSE message/stream (true).
-          streaming: false
-          pushNotifications: false
           jsonRpcTransport:
             endpoint: release-gate-a2a-endpoint
+            # Remote backend supports both message/send (false) and SSE message/stream (true).
+            streaming: false
 
   graph:connector:
     - key: release-gate-signals-connector
