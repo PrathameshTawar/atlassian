@@ -50,13 +50,13 @@ flowchart LR
 
 ## Automated Evaluation Snapshot
 
-Executed via `python scripts/run_evals.py` (**33/33 pytest tests passed**), `npm run typecheck` (`tsc --noEmit`), and `scripts/smoke_check.ps1`:
+Executed via `python scripts/run_evals.py` (**34/34 pytest tests passed**), `npm run typecheck` (`tsc --noEmit`), and `scripts/smoke_check.ps1`:
 
 | Test Suite / Check | Coverage | Observed Result | Notes |
 | :--- | :--- | :--- | :--- |
 | `tests/test_health_and_fit.py` | RSA-2048 JWKS FIT verification, clock skew, prod env validation | **9 / 9 PASSED** | Unsigned/expired -> `401`; tampered/wrong-aud/wrong-iss/HS256 -> `403`. |
 | `tests/test_a2a_and_verdict.py` | A2A `REL-101`, ADF card, Change Note flip, Gemini schema repair | **6 / 6 PASSED** | Comment-only default, idempotent opt-in follow-ups, `INC-77` graph catch. |
-| `tests/test_day3_to_6_hardening.py` | Confluence `<time>` parser, Rules v1, A2A v1.0, TWG deployments + 2-hop `INC-77`, citation validator, rate limit, purge, SLOs | **8 / 8 PASSED** | Curated TWG deployment hydration, 2-hop `INC-77` graph tag, `/ex/jira` dedup, `SendMessage`/`CancelTask`, `429`, 7-day purge, `< 5s` stream. |
+| `tests/test_day3_to_6_hardening.py` | Confluence `<time>` parser, Rules v1, A2A v1.0, TWG + `INC-77`, Day 5 Gemini guards & multi-site flip, citation validator, rate limit, purge, SLOs | **9 / 9 PASSED** | Gemini timeout & metric/URL fallback, `RISKY -> GO` Change Note, site history isolation, SSE `X-Accel-Buffering: no`. |
 | `tests/test_labeled_benchmark_and_p0.py` | 30-release synthetic benchmark, SSE streaming, 10x determinism | **3 / 3 PASSED** | **`30/30` exact match**, **`0/14` false GO**, **`0` uncited claims**. |
 | `tests/test_security_and_edge_cases.py` | Non-admin ACLs, prompt-injection/SSRF defense, circular 55-issue scale, kill switch | **7 / 7 PASSED** | Restricted items omitted cleanly; partial graph outage -> `INSUFFICIENT EVIDENCE`. |
 | `forge-app` TypeScript (`tsc --noEmit`) | `src/connector/*`, `src/resolvers/*`, `src/frontend/*` | **PASSED** | `forge lint` pending interactive `forge login`. |
