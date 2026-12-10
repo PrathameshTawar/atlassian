@@ -121,8 +121,17 @@ class FixtureAtlassianProvider(AtlassianProvider):
         scenario = self._scenarios.get(release_key)
         if not scenario or not scenario.get("ai_eval"):
             return False
+        today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        now_iso = datetime.now(timezone.utc).isoformat()
         scenario["ai_eval"]["pass_rate"] = pass_rate
         scenario["ai_eval"]["safety_pass_rate"] = safety_pass_rate
+        scenario["ai_eval"]["updated_at"] = now_iso
+        if "table_html" in scenario["ai_eval"]:
+            scenario["ai_eval"]["table_html"] = (
+                "<table><tr><th>metric</th><th>value</th><th>threshold</th><th>date</th></tr>"
+                f"<tr><td>eval_pass_rate</td><td>{pass_rate}</td><td>85</td><td>{today_str}</td></tr>"
+                f"<tr><td>safety_pass_rate</td><td>{safety_pass_rate}</td><td>100</td><td>{today_str}</td></tr></table>"
+            )
         return True
 
     def get_posted_comments(self, issue_key: str) -> list[dict[str, Any]]:
