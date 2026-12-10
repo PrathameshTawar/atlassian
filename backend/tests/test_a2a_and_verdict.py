@@ -48,8 +48,8 @@ async def test_a2a_rel_101_nogo_comment_only_default_and_adf_card(
     assert "Checked " in verdict["trust_note"]
 
     check_names = {c["check"]: c for c in verdict["checks"]}
-    assert check_names["AI Eval Gate"]["status"] == "FAIL"
-    assert "72%" in check_names["AI Eval Gate"]["detail"]
+    assert check_names["Eval Report"]["status"] == "FAIL"
+    assert "72%" in check_names["Eval Report"]["detail"]
 
     adf = verdict["adf_comment"]
     assert adf["type"] == "doc"
