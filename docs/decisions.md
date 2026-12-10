@@ -14,7 +14,8 @@
 - **Rovo Fallback (`forge-app/src/frontend/projectPage.tsx`):** Added clear Rovo-off notice and direct `evaluateFallback` (`invokeRemote`) trigger so sites without Rovo agent assignment can still test the full FIT-authenticated verdict flow.
 - **Spikes A / B / C (Live Site):** Remain `PENDING` until user executes `forge login`, creates a `go.atlassian.com/cloud-dev` site, and supplies `FORGE_SITE` / `GEMINI_API_KEY`.
 
-## Days 3–4 — Verdict Rules v1, Confluence Eval Parser & Live Reads
+## Days 3–4 — Verdict Rules v1, A2A v1.0 Protocol, Confluence Parser & Live Reads
+- **A2A v1.0 & `apiBaseUrl` Compatibility (`backend/app/main.py`, `backend/app/clients/atlassian.py`, `backend/app/security/fit_auth.py`):** Aligned `SendMessage` (`{"task": ...}` wrapper, `ROLE_AGENT`), `SendStreamingMessage` (`StreamResponse`), and `CancelTask` / `tasks/cancel` with `@a2a-js/sdk` v1.0 (`explore-forge-remote-agent`), fixed double `/ex/jira/{cloudId}` prefixing when `fit.app.apiBaseUrl` / `apiBaseURL` already carries `/ex/jira/{cloudId}`, and derived live tenant browse URLs from Jira's `issue.self` field (`test_day3_a2a_v1_live_provider_rules_only_and_cancel` passing).
 - **Verdict Rules v1 (`backend/app/engine/rules.py`):** First-match-wins deterministic ordering (`NO-GO` -> `INSUFFICIENT EVIDENCE` -> `RISKY` -> `GO`) with configurable thresholds (`high_bug_risky_threshold=2`, `incident_window_hours=72`, `eval_stale_days=14`, `runbook_stale_days=90`). Context-only incidents (`> 72h`, e.g., `INC-77` resolved 6 days ago) are cited without altering verdict class.
 - **Confluence Eval Parser (`backend/app/clients/confluence_parser.py`):** Pure-stdlib HTML table parser extracting `(metric, value, threshold, date)` deterministically in code (`LiveAtlassianProvider` fetches Jira `remotelink` Confluence pages + Epic `parent` children via `x-forge-oauth-user`).
 
