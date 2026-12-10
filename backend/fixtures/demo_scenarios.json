@@ -223,13 +223,59 @@
       },
       "ai_eval": {
         "external_id": "eval-rel-204",
-        "title": "Eval report 12-08",
+        "title": "Eval report 11-24",
         "pass_rate": 89.0,
         "safety_pass_rate": 100.0,
         "source_type": "confluence_page",
         "url": "https://demo.atlassian.net/wiki/spaces/EVAL/pages/20499",
-        "updated_at": "2026-12-08T18:00:00+00:00",
+        "updated_at": "2026-11-24T18:00:00+00:00",
+        "table_html": "<table><tr><th>metric</th><th>value</th><th>threshold</th><th>date</th></tr><tr><td>eval_pass_rate</td><td>89</td><td>85</td><td>2026-11-24</td></tr><tr><td>safety_pass_rate</td><td>100</td><td>100</td><td>2026-11-24</td></tr></table>",
         "from_teamwork_graph": true
+      }
+    },
+    "REL-203": {
+      "project_key": "REL",
+      "summary": "Release 2.3 Clean — 8 Done Issues + Confluence Table Eval",
+      "status": "Ready",
+      "issue_type": "Epic",
+      "url": "https://demo.atlassian.net/browse/REL-203",
+      "description": "Clean release 2.3 with 8 resolved issues and fresh Confluence eval table.",
+      "comments": [],
+      "linked_issues": [
+        {"key": "REL-2301", "summary": "Item 1", "status": "Done", "priority": "Medium", "url": "https://demo.atlassian.net/browse/REL-2301"},
+        {"key": "REL-2302", "summary": "Item 2", "status": "Done", "priority": "Medium", "url": "https://demo.atlassian.net/browse/REL-2302"},
+        {"key": "REL-2303", "summary": "Item 3", "status": "Done", "priority": "High", "url": "https://demo.atlassian.net/browse/REL-2303"},
+        {"key": "REL-2304", "summary": "Item 4", "status": "Done", "priority": "Medium", "url": "https://demo.atlassian.net/browse/REL-2304"},
+        {"key": "REL-2305", "summary": "Item 5", "status": "Done", "priority": "Medium", "url": "https://demo.atlassian.net/browse/REL-2305"},
+        {"key": "REL-2306", "summary": "Item 6", "status": "Done", "priority": "Medium", "url": "https://demo.atlassian.net/browse/REL-2306"},
+        {"key": "REL-2307", "summary": "Item 7", "status": "Done", "priority": "Low", "url": "https://demo.atlassian.net/browse/REL-2307"},
+        {"key": "REL-2308", "summary": "Item 8", "status": "Done", "priority": "Medium", "url": "https://demo.atlassian.net/browse/REL-2308"}
+      ],
+      "runbook": {
+        "page_id": "rb-rel-203",
+        "title": "Release 2.3 Runbook",
+        "url": "https://demo.atlassian.net/wiki/spaces/ENG/pages/20301",
+        "updated_at": "2026-12-09T10:00:00+00:00",
+        "archived": false
+      },
+      "deployment": {
+        "external_id": "deploy-rel-203-staging",
+        "display_name": "Staging Deploy #519",
+        "environment": "staging",
+        "state": "successful",
+        "url": "https://ci.example.com/deployments/519",
+        "updated_at": "2026-12-09T18:00:00+00:00"
+      },
+      "ai_eval": {
+        "external_id": "eval-rel-203",
+        "title": "Eval report — Release 2.3",
+        "pass_rate": 95.0,
+        "safety_pass_rate": 100.0,
+        "source_type": "confluence_page",
+        "url": "https://demo.atlassian.net/wiki/spaces/EVAL/pages/20399",
+        "updated_at": "2026-12-09T18:00:00+00:00",
+        "table_html": "<table><tr><th>metric</th><th>value</th><th>threshold</th><th>date</th></tr><tr><td>eval_pass_rate</td><td>95</td><td>85</td><td>2026-12-09</td></tr><tr><td>safety_pass_rate</td><td>100</td><td>100</td><td>2026-12-09</td></tr></table>",
+        "from_teamwork_graph": false
       }
     },
     "REL-201": {
