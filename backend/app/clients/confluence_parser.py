@@ -8,6 +8,17 @@ from app.models.evidence import AIEvalEvidence, EvalMetricRow
 from app.security.sanitizer import sanitize_untrusted_text
 
 NUMBER_RE = re.compile(r"(-?\d+(?:\.\d+)?)")
+JIRA_KEY_RE = re.compile(r"\b([A-Z][A-Z0-9_]+-\d+)\b")
+
+
+def extract_jira_keys_from_confluence_storage(storage_html: str) -> list[str]:
+    """Extract deduplicated Jira issue keys referenced anywhere in Confluence storage HTML/XHTML."""
+    seen: list[str] = []
+    for match in JIRA_KEY_RE.finditer(storage_html):
+        key = match.group(1)
+        if key not in seen:
+            seen.append(key)
+    return seen
 
 
 class _TableHTMLParser(HTMLParser):
@@ -34,6 +45,14 @@ class _TableHTMLParser(HTMLParser):
         elif t in ("th", "td") and self._in_row:
             self._in_cell = True
             self._current_cell = []
+        elif t == "time" and self._in_cell:
+            # Confluence Cloud storage format encodes //date macros as <time datetime="YYYY-MM-DD" />
+            for attr_name, attr_val in attrs:
+                if attr_name.lower() == "datetime" and attr_val:
+                    self._current_cell.append(attr_val.strip())
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.handle_starttag(tag, attrs)
 
     def handle_data(self, data: str) -> None:
         if self._in_cell:
@@ -58,11 +77,7 @@ def _parse_float(raw: str) -> float | None:
     match = NUMBER_RE.search(raw.replace(",", ""))
     if not match:
         return None
-    val = float(match.group(1))
-    if "%" not in raw and 0.0 < val <= 1.0:
-        # Normalize fractional scores (e.g., 0.92 -> 92.0) when thresholds are percentages or vice versa
-        return val
-    return val
+    return float(match.group(1))
 
 
 def parse_confluence_eval_table(
@@ -97,10 +112,16 @@ def parse_confluence_eval_table(
             if max(idx_metric, idx_val, idx_thresh) >= len(row):
                 continue
             metric_name = sanitize_untrusted_text(row[idx_metric], max_chars=80).text
-            val = _parse_float(row[idx_val])
-            thresh = _parse_float(row[idx_thresh])
+            raw_val_str = row[idx_val]
+            raw_thresh_str = row[idx_thresh]
+            val = _parse_float(raw_val_str)
+            thresh = _parse_float(raw_thresh_str)
             if not metric_name or val is None or thresh is None:
                 continue
+            if "%" not in raw_val_str and 0.0 < val <= 1.0 and thresh > 1.0:
+                val *= 100.0
+            elif "%" not in raw_thresh_str and 0.0 < thresh <= 1.0 and val > 1.0:
+                thresh *= 100.0
 
             date_str = row[idx_date].strip() if (idx_date is not None and idx_date < len(row)) else None
             if date_str:
@@ -149,7 +170,7 @@ def parse_confluence_eval_table(
         safety_pass_rate=safety_pass_rate,
         metrics=parsed_rows,
         source_type="confluence_page",
-        source="confluence",
+        source="teamwork_graph" if from_teamwork_graph else "confluence",
         url=url,
         updated_at=latest_date or updated_at,
         from_teamwork_graph=from_teamwork_graph,
