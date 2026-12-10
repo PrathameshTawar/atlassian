@@ -9,12 +9,15 @@ import httpx
 import jwt
 
 from app.clients.atlassian import LiveAtlassianProvider
-from app.clients.confluence_parser import parse_confluence_eval_table
+from app.clients.confluence_parser import (
+    extract_jira_keys_from_confluence_storage,
+    parse_confluence_eval_table,
+)
 from app.config import Settings
 from app.engine.citation_validator import validate_reason_citations
 from app.engine.rules import evaluate_release_policy
 from app.models.a2a import extract_issue_context
-from app.models.evidence import JiraIssueEvidence, ReleaseEvidenceBundle
+from app.models.evidence import AIEvalEvidence, JiraIssueEvidence, ReleaseEvidenceBundle
 from app.models.verdict import CitedReason
 from tests.conftest import make_async_client, sign_fit_token
 
@@ -573,3 +576,215 @@ async def test_day3_a2a_v1_live_provider_rules_only_and_cancel(app_factory, rsa_
         ]
         assert "statusUpdate" in frames[0]["result"]
         assert frames[-1]["result"]["task"]["status"]["state"] == "TASK_STATE_COMPLETED"
+
+
+async def test_day4_teamwork_graph_curated_query_two_hop_inc77_and_confluence_time_macro(
+    app_factory, rsa_keypair
+) -> None:
+    now_utc = datetime.now(timezone.utc)
+    stale_16d = (now_utc - timedelta(days=16)).strftime("%Y-%m-%d")
+    resolved_6d_iso = (now_utc - timedelta(days=6)).isoformat()
+
+    # 1. Confluence <time datetime="..." /> macro, ratio normalization (0.89 vs 85%), & 2-hop key extraction
+    storage_xhtml = (
+        f'<table><thead><tr><th>metric</th><th>value</th><th>threshold</th><th>date</th></tr></thead>'
+        f'<tbody><tr><td>eval_pass_rate</td><td>0.89</td><td>85%</td><td><time datetime="{stale_16d}" /></td></tr>'
+        f'<tr><td>safety_pass_rate</td><td>100%</td><td>100%</td><td><time datetime="{stale_16d}" /></td></tr></tbody></table>'
+        f'<p>Service incident context: <a href="https://team.atlassian.net/browse/INC-77">INC-77</a></p>'
+    )
+    parsed_eval = parse_confluence_eval_table(
+        storage_xhtml,
+        page_id="2040",
+        title="Eval report — Release 2.4",
+        url="https://team.atlassian.net/wiki/pages/2040",
+        updated_at=now_utc,
+        from_teamwork_graph=False,
+    )
+    assert parsed_eval is not None
+    assert parsed_eval.pass_rate == 89.0
+    assert parsed_eval.source == "confluence"
+    assert parsed_eval.from_teamwork_graph is False
+    assert parsed_eval.updated_at.strftime("%Y-%m-%d") == stale_16d
+    assert extract_jira_keys_from_confluence_storage(storage_xhtml) == ["INC-77"]
+
+    # Graph connector eval strictly gets from_teamwork_graph=True & source="teamwork_graph"
+    graph_eval = AIEvalEvidence(
+        external_id="g-1",
+        title="Graph Eval",
+        pass_rate=95.0,
+        source_type="graph_connector",
+        url="https://evals.example.com/1",
+        updated_at=now_utc,
+    )
+    assert graph_eval.from_teamwork_graph is True
+    assert graph_eval.source == "teamwork_graph"
+
+    # Confluence eval defaults to from_teamwork_graph=False ("tag graph-found only if returned by query")
+    conf_eval_default = AIEvalEvidence(
+        external_id="c-1",
+        title="Confluence Eval",
+        pass_rate=95.0,
+        source_type="confluence_page",
+        url="https://team.atlassian.net/wiki/pages/1",
+        updated_at=now_utc,
+    )
+    assert conf_eval_default.from_teamwork_graph is False
+    assert conf_eval_default.source == "confluence"
+
+    # 2. Live 2.4 evaluation: Teamwork Graph deployment + two-hop Confluence -> INC-77 path
+    private_key, _ = rsa_keypair
+    fit = sign_fit_token(private_key, principal="acct-lead-24")
+    posted_comments: list[dict] = []
+
+    def _mock_24_atlassian(request: httpx.Request) -> httpx.Response:
+        url_str = str(request.url)
+        if request.method == "GET" and url_str.endswith("/rest/api/3/issue/REL-204"):
+            return httpx.Response(
+                200,
+                json={
+                    "id": "10204",
+                    "key": "REL-204",
+                    "self": "https://team.atlassian.net/rest/api/3/issue/10204",
+                    "fields": {
+                        "summary": "Release 2.4",
+                        "project": {"key": "REL"},
+                        "status": {"name": "In Progress"},
+                        "issuetype": {"name": "Epic"},
+                        # Direct links have APP-412 and APP-418 only; INC-77 is NOT directly linked!
+                        "issuelinks": [
+                            {
+                                "outwardIssue": {
+                                    "key": "APP-412",
+                                    "fields": {
+                                        "summary": "Retry jitter bug",
+                                        "issuetype": {"name": "Bug"},
+                                        "priority": {"name": "High"},
+                                        "status": {"name": "Open"},
+                                    },
+                                }
+                            },
+                            {
+                                "outwardIssue": {
+                                    "key": "APP-418",
+                                    "fields": {
+                                        "summary": "Cache key collision",
+                                        "issuetype": {"name": "Bug"},
+                                        "priority": {"name": "High"},
+                                        "status": {"name": "Open"},
+                                    },
+                                }
+                            },
+                        ],
+                    },
+                },
+            )
+        if request.method == "GET" and "/rest/api/3/search/jql" in url_str:
+            return httpx.Response(200, json={"issues": []})
+        if request.method == "GET" and url_str.endswith("/rest/api/3/issue/REL-204/remotelink"):
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "object": {
+                            "url": "https://team.atlassian.net/wiki/spaces/ENG/pages/2040",
+                            "title": "Eval report — Release 2.4",
+                        }
+                    }
+                ],
+            )
+        if request.method == "GET" and "/wiki/api/v2/pages/2040" in url_str:
+            return httpx.Response(
+                200,
+                json={
+                    "title": "Eval report — Release 2.4",
+                    "version": {"createdAt": resolved_6d_iso},
+                    "body": {"storage": {"value": storage_xhtml}},
+                },
+            )
+        if request.method == "GET" and "/rest/api/3/issue/INC-77" in url_str:
+            return httpx.Response(
+                200,
+                json={
+                    "key": "INC-77",
+                    "fields": {
+                        "summary": "Gateway latency spike on shared payment service",
+                        "issuetype": {"name": "Incident"},
+                        "priority": {"name": "P1"},
+                        "status": {"name": "Resolved"},
+                        "updated": resolved_6d_iso,
+                    },
+                },
+            )
+        if request.method == "POST" and url_str.endswith("/gateway/api/graphql/twg"):
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "jiraWorkItemLinkedExternalDeployments": {
+                            "nodes": [
+                                {
+                                    "id": "deploy-204-staging",
+                                    "displayName": "Staging Deploy #204",
+                                    "state": "successful",
+                                    "url": "https://ci.example.com/deployments/204",
+                                    "lastUpdated": now_utc.isoformat(),
+                                    "environment": {"category": "staging", "displayName": "staging"},
+                                }
+                            ]
+                        }
+                    }
+                },
+            )
+        if request.method == "POST" and url_str.endswith("/rest/api/3/issue/REL-204/comment"):
+            posted_comments.append(json.loads(request.content.decode("utf-8")))
+            return httpx.Response(201, json={"id": "77002"})
+        return httpx.Response(404, json={"error": f"Unexpected URL: {url_str}"})
+
+    live_provider = LiveAtlassianProvider(
+        Settings(provider_mode="live", llm_mode="mock"),
+        transport=httpx.MockTransport(_mock_24_atlassian),
+    )
+    app = app_factory(provider=live_provider, provider_mode="live", llm_mode="mock")
+    headers = {
+        "Authorization": f"Bearer {fit}",
+        "x-forge-oauth-user": "user-oauth-24",
+    }
+
+    async with make_async_client(app) as c:
+        resp = await c.post(
+            "/a2a/json-rpc",
+            headers=headers,
+            json={
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "SendMessage",
+                "params": {"message": {"parts": [{"text": "Evaluate REL-204"}]}},
+            },
+        )
+        assert resp.status_code == 200
+        verdict = resp.json()["result"]["task"]["artifacts"][0]["parts"][0]["data"]
+
+        assert verdict["verdict"] == "RISKY"
+        assert verdict["confidence"] == "medium"
+        assert "jira:INC-77" in verdict["retrieved_evidence_ids"]
+        assert "deploy:deploy-204-staging" in verdict["retrieved_evidence_ids"]
+
+        inc_reasons = [r for r in verdict["reasons"] if r["cited_label"] == "INC-77"]
+        assert len(inc_reasons) == 1
+        assert inc_reasons[0]["found_via_graph"] is True
+        assert inc_reasons[0]["cited_url"] == "https://team.atlassian.net/browse/INC-77"
+        assert all(r["evidence_id"] in verdict["retrieved_evidence_ids"] for r in verdict["reasons"])
+
+        # Eval report came via Jira->Confluence remotelink, NOT graph: must NOT falsely tag [found via Teamwork Graph]
+        eval_reasons = [r for r in verdict["reasons"] if r["evidence_id"] == "eval:confluence-eval-2040"]
+        assert len(eval_reasons) == 1
+        assert eval_reasons[0]["found_via_graph"] is False
+
+        # Deployment came from curated Teamwork Graph query: MUST tag found_via_graph=True
+        deploy_checks = [chk for chk in verdict["checks"] if "Staging Deployment" in chk["check"]]
+        assert len(deploy_checks) == 1
+        assert deploy_checks[0]["found_via_graph"] is True
+
+        adf_json = json.dumps(posted_comments[0]["body"])
+        assert "INC-77" in adf_json
+        assert "[found via Teamwork Graph]" in adf_json
