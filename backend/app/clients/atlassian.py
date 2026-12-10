@@ -401,11 +401,55 @@ class FixtureAtlassianProvider(AtlassianProvider):
         return new_key, new_url
 
 
+def _resolve_atlassian_bases(api_base_url: str, cloud_id: str) -> tuple[str, str, str]:
+    """Resolve Jira REST v3, Confluence REST v2, and Teamwork Graph URLs without double-prefixing /ex/jira."""
+    api_root = api_base_url.rstrip("/")
+    if "/ex/jira/" in api_root:
+        jira_base = f"{api_root}/rest/api/3"
+        gateway_root = api_root.split("/ex/jira/", 1)[0].rstrip("/")
+    elif cloud_id:
+        jira_base = f"{api_root}/ex/jira/{cloud_id}/rest/api/3"
+        gateway_root = api_root
+    else:
+        jira_base = f"{api_root}/rest/api/3"
+        gateway_root = api_root
+
+    confluence_base = (
+        f"{gateway_root}/ex/confluence/{cloud_id}/wiki/api/v2"
+        if cloud_id
+        else f"{gateway_root}/wiki/api/v2"
+    )
+    twg_url = f"{gateway_root}/gateway/api/graphql/twg"
+    return jira_base, confluence_base, twg_url
+
+
+def _extract_site_base_url(self_url: str | None) -> str:
+    """Derive https://<tenant>.atlassian.net from Jira's issue `self` URL."""
+    if isinstance(self_url, str) and "/rest/api/" in self_url:
+        candidate = self_url.split("/rest/api/", 1)[0].rstrip("/")
+        safe = sanitize_external_url(candidate)
+        if safe:
+            return safe
+    return "https://atlassian.net"
+
+
 class LiveAtlassianProvider(AtlassianProvider):
     """User-scoped live Jira, Confluence eval page, and Teamwork Graph provider."""
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
         self._settings = settings
+        self._transport = transport
+        self._site_base_by_cloud: dict[str, str] = {}
+
+    def _client(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
+            timeout=self._settings.atlassian_timeout_seconds,
+            transport=self._transport,
+        )
 
     @staticmethod
     def _auth_headers(fit_ctx: FITContext | None) -> dict[str, str]:
@@ -449,12 +493,11 @@ class LiveAtlassianProvider(AtlassianProvider):
         headers = self._auth_headers(fit_ctx)
         assert fit_ctx is not None
         cloud_id = fit_ctx.cloud_id or ""
-        api_root = fit_ctx.api_base_url.rstrip("/")
-        jira_base = f"{api_root}/ex/jira/{cloud_id}/rest/api/3"
-        confluence_base = f"{api_root}/ex/confluence/{cloud_id}/wiki/api/v2"
-        twg_url = f"{api_root}/gateway/api/graphql/twg"
+        jira_base, confluence_base, twg_url = _resolve_atlassian_bases(
+            fit_ctx.api_base_url, cloud_id
+        )
 
-        async with httpx.AsyncClient(timeout=self._settings.atlassian_timeout_seconds) as client:
+        async with self._client() as client:
             issue_resp = await self._request_with_retry(
                 client, "GET", f"{jira_base}/issue/{issue_key}", headers
             )
@@ -469,6 +512,9 @@ class LiveAtlassianProvider(AtlassianProvider):
             issue_id = str(issue_data.get("id", ""))
             resolved_key = str(issue_data.get("key") or issue_key)
             project_key = str(fields.get("project", {}).get("key", resolved_key.split("-")[0]))
+            site_base_url = _extract_site_base_url(issue_data.get("self"))
+            if cloud_id:
+                self._site_base_by_cloud[cloud_id] = site_base_url
 
             seen_keys: set[str] = {resolved_key}
             linked_issues: list[JiraIssueEvidence] = []
@@ -490,7 +536,7 @@ class LiveAtlassianProvider(AtlassianProvider):
                         status=str(t_fields.get("status", {}).get("name", "Open")),
                         created_at=datetime.fromisoformat(created_raw) if created_raw else None,
                         updated_at=datetime.fromisoformat(updated_raw) if updated_raw else None,
-                        url=f"https://atlassian.net/browse/{t_key}",
+                        url=f"{site_base_url}/browse/{t_key}",
                     )
                 )
 
@@ -545,7 +591,7 @@ class LiveAtlassianProvider(AtlassianProvider):
                     storage_val = str(pdata.get("body", {}).get("storage", {}).get("value", ""))
                     updated_str = pdata.get("version", {}).get("createdAt") or datetime.now(timezone.utc).isoformat()
                     updated_dt = datetime.fromisoformat(updated_str.replace("Z", "+00:00"))
-                    safe_page_url = sanitize_external_url(raw_url) or f"https://atlassian.net/wiki/pages/{page_id}"
+                    safe_page_url = sanitize_external_url(raw_url) or f"{site_base_url}/wiki/pages/{page_id}"
 
                     parsed_eval = parse_confluence_eval_table(
                         storage_val,
@@ -603,7 +649,7 @@ class LiveAtlassianProvider(AtlassianProvider):
             return ReleaseEvidenceBundle(
                 release_key=resolved_key,
                 release_summary=sanitize_untrusted_text(fields.get("summary", resolved_key), 240).text,
-                release_url=f"https://atlassian.net/browse/{resolved_key}",
+                release_url=f"{site_base_url}/browse/{resolved_key}",
                 project_key=project_key,
                 release_status=str(fields.get("status", {}).get("name", "In Progress")),
                 issue_type=str(fields.get("issuetype", {}).get("name", "Release")),
@@ -625,9 +671,10 @@ class LiveAtlassianProvider(AtlassianProvider):
     ) -> str:
         headers = self._auth_headers(fit_ctx)
         assert fit_ctx is not None
-        cloud_id = fit_ctx.cloud_id or ""
-        jira_base = f"{fit_ctx.api_base_url.rstrip('/')}/ex/jira/{cloud_id}/rest/api/3"
-        async with httpx.AsyncClient(timeout=self._settings.atlassian_timeout_seconds) as client:
+        jira_base, _, _ = _resolve_atlassian_bases(
+            fit_ctx.api_base_url, fit_ctx.cloud_id or ""
+        )
+        async with self._client() as client:
             resp = await self._request_with_retry(
                 client,
                 "POST",
@@ -635,6 +682,11 @@ class LiveAtlassianProvider(AtlassianProvider):
                 headers,
                 {"body": adf_doc},
             )
+            if resp.status_code in (401, 403):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=f"Invoking user lacks Jira permission to comment on '{issue_key}'.",
+                )
             resp.raise_for_status()
             return str(resp.json().get("id", ""))
 
@@ -648,7 +700,8 @@ class LiveAtlassianProvider(AtlassianProvider):
         headers = self._auth_headers(fit_ctx)
         assert fit_ctx is not None
         cloud_id = fit_ctx.cloud_id or ""
-        jira_base = f"{fit_ctx.api_base_url.rstrip('/')}/ex/jira/{cloud_id}/rest/api/3"
+        jira_base, _, _ = _resolve_atlassian_bases(fit_ctx.api_base_url, cloud_id)
+        site_base_url = self._site_base_by_cloud.get(cloud_id, "https://atlassian.net")
         payload: dict[str, Any] = {
             "fields": {
                 "project": {"key": project_key},
@@ -659,11 +712,16 @@ class LiveAtlassianProvider(AtlassianProvider):
         if action.owner_account_id:
             payload["fields"]["assignee"] = {"accountId": action.owner_account_id}
 
-        async with httpx.AsyncClient(timeout=self._settings.atlassian_timeout_seconds) as client:
+        async with self._client() as client:
             resp = await self._request_with_retry(
                 client, "POST", f"{jira_base}/issue", headers, payload
             )
+            if resp.status_code in (401, 403):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=f"Invoking user lacks Jira permission to create follow-up task in '{project_key}'.",
+                )
             resp.raise_for_status()
             created = resp.json()
             key = str(created.get("key", ""))
-            return key, f"https://atlassian.net/browse/{key}"
+            return key, f"{site_base_url}/browse/{key}"
