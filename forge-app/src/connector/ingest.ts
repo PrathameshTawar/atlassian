@@ -1,4 +1,4 @@
-import { graph } from '@forge/teamwork-graph';
+import { graph, types } from '@forge/teamwork-graph';
 
 export interface ReleaseSignalSeedInput {
   connectionId: string;
@@ -32,94 +32,99 @@ export interface IngestionResult {
 }
 
 /**
- * Builds Teamwork Graph objects for both external staging deployments
- * (atlassian:deployment) and external AI evaluation reports (atlassian:document).
+ * Builds Teamwork Graph DocumentEntity objects for external staging deployments
+ * and AI evaluation reports using @forge/teamwork-graph's typed setEntities schema.
  */
-export function buildSignalGraphObjects(input: ReleaseSignalSeedInput): Record<string, unknown>[] {
+export function buildSignalGraphEntities(input: ReleaseSignalSeedInput): types.DocumentEntity[] {
   const nowSeq = Date.now();
-  const aclPrincipals = (input.aiEvalReport.allowedAccountIds ?? []).map((accountId) => ({
-    accessType: 'USER',
-    id: accountId,
-  }));
+  const aclPrincipals: types.Principal[] =
+    input.aiEvalReport.allowedAccountIds && input.aiEvalReport.allowedAccountIds.length > 0
+      ? input.aiEvalReport.allowedAccountIds.map((accountId) => ({
+          type: 'USER',
+          id: accountId,
+        }))
+      : [{ type: 'EVERYONE' }];
 
-  const deploymentObj: Record<string, unknown> = {
-    schemaVersion: '2.0',
+  const deploymentEntity: types.DocumentEntity = {
+    schemaVersion: '1.0',
     id: input.deployment.externalId,
     updateSequenceNumber: nowSeq,
     displayName: input.deployment.displayName,
     description: `${input.deployment.environment} deployment for ${input.releaseIssueKey} (${input.deployment.state})`,
     url: input.deployment.url,
-    type: 'atlassian:deployment',
-    containerKey: {
-      type: 'atlassian:repository',
-      value: input.repositoryExternalId,
+    createdAt: input.deployment.updatedAt,
+    lastUpdatedAt: input.deployment.updatedAt,
+    permissions: {
+      accessControls: [{ principals: [{ type: 'EVERYONE' }] }],
     },
-    'atlassian:deployment': {
-      state: input.deployment.state,
-      environment: {
-        category: input.deployment.environment,
-        displayName: input.deployment.environment,
-      },
-      lastUpdated: input.deployment.updatedAt,
+    associations: {
+      set: [
+        {
+          associationType: 'issueIdOrKeys',
+          values: [input.releaseIssueKey],
+        },
+      ],
     },
-    associations: [
-      {
-        associationType: 'issueIdOrKeys',
-        values: [input.releaseIssueKey],
+    'atlassian:document': {
+      type: {
+        category: 'other',
+        iconUrl: `${input.siteUrl}/favicon.ico`,
       },
-    ],
+      content: {
+        mimeType: 'text/plain',
+        text: `Deployment ${input.deployment.displayName} (${input.deployment.environment}) state=${input.deployment.state} for repository ${input.repositoryExternalId} / issue ${input.releaseIssueKey}.`,
+      },
+    },
   };
 
-  const evalDocumentObj: Record<string, unknown> = {
-    schemaVersion: '2.0',
+  const evalDocumentEntity: types.DocumentEntity = {
+    schemaVersion: '1.0',
     id: input.aiEvalReport.externalId,
     updateSequenceNumber: nowSeq,
     displayName: input.aiEvalReport.title,
     url: input.aiEvalReport.url,
-    type: 'atlassian:document',
+    createdAt: input.aiEvalReport.updatedAt,
+    lastUpdatedAt: input.aiEvalReport.updatedAt,
+    permissions: {
+      accessControls: [{ principals: aclPrincipals }],
+    },
+    associations: {
+      set: [
+        {
+          associationType: 'issueIdOrKeys',
+          values: [input.releaseIssueKey],
+        },
+      ],
+    },
     'atlassian:document': {
       type: {
-        category: 'report',
+        category: 'document',
         iconUrl: `${input.siteUrl}/favicon.ico`,
       },
       content: {
         mimeType: 'text/plain',
         text: `AI Eval Report for ${input.releaseIssueKey}: overall pass rate ${input.aiEvalReport.passRate}%, safety pass rate ${input.aiEvalReport.safetyPassRate}%.`,
       },
-      lastUpdated: input.aiEvalReport.updatedAt,
     },
-    permissions: aclPrincipals.length > 0 ? [{ accessControls: [{ principals: aclPrincipals }] }] : undefined,
-    associations: [
-      {
-        associationType: 'issueIdOrKeys',
-        values: [input.releaseIssueKey],
-      },
-    ],
   };
 
-  if (evalDocumentObj.permissions === undefined) {
-    delete evalDocumentObj.permissions;
-  }
-
-  return [deploymentObj, evalDocumentObj];
+  return [deploymentEntity, evalDocumentEntity];
 }
 
 /**
- * Ingests external deployment + AI eval objects into Teamwork Graph
+ * Ingests external deployment + AI eval entities into Teamwork Graph
  * and fails visibly if any items are rejected.
  */
 export async function ingestReleaseSignals(input: ReleaseSignalSeedInput): Promise<IngestionResult> {
-  const objects = buildSignalGraphObjects(input);
-  const response = await graph.setObjects({
-    connectionId: input.connectionId,
-    objects,
-  });
+  const entities = buildSignalGraphEntities(input);
+  const response = await graph.setEntities({ entities });
 
-  const acceptedCount = response.results?.accepted?.length ?? 0;
-  const rejected = response.results?.rejected ?? [];
+  const results = response.results ?? [];
+  const acceptedCount = results.filter((item) => item.success).length;
+  const rejected = results.filter((item) => !item.success);
 
   if (!response.success || rejected.length > 0) {
-    console.error('Teamwork Graph object ingestion failed', {
+    console.error('Teamwork Graph entity ingestion failed', {
       connectionId: input.connectionId,
       acceptedCount,
       rejectedCount: rejected.length,
@@ -137,7 +142,7 @@ export async function ingestReleaseSignals(input: ReleaseSignalSeedInput): Promi
     success: true,
     acceptedCount,
     rejectedCount: 0,
-    message: `Ingested ${acceptedCount} Teamwork Graph objects for ${input.releaseIssueKey}.`,
+    message: `Ingested ${acceptedCount} Teamwork Graph entities for ${input.releaseIssueKey}.`,
   };
 }
 
