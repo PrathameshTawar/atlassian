@@ -160,8 +160,16 @@ class FITVerifier:
         app_claim = claims.get("app") if isinstance(claims.get("app"), dict) else {}
         context_claim = claims.get("context") if isinstance(claims.get("context"), dict) else {}
 
-        api_base_url = str(app_claim.get("apiBaseUrl") or "https://api.atlassian.com")
-        cloud_id = context_claim.get("cloudId") or app_claim.get("installationId")
+        api_base_url = str(
+            app_claim.get("apiBaseUrl")
+            or app_claim.get("apiBaseURL")
+            or "https://api.atlassian.com"
+        ).rstrip("/")
+        cloud_id = (
+            context_claim.get("cloudId")
+            or app_claim.get("installationId")
+            or app_claim.get("cloudId")
+        )
         environment_id = app_claim.get("environmentId")
         principal_account_id = claims.get("principal") or context_claim.get("accountId")
 
