@@ -63,6 +63,8 @@ class ConfluenceRunbookEvidence(BaseModel):
     def model_post_init(self, __context: object) -> None:
         if not self.evidence_id:
             self.evidence_id = f"confluence:{self.page_id}"
+        if self.from_teamwork_graph and self.source == "confluence":
+            self.source = "teamwork_graph"
 
 
 class DeploymentEvidence(BaseModel):
@@ -94,13 +96,16 @@ class AIEvalEvidence(BaseModel):
     url: str
     retrieved_at: datetime = Field(default_factory=_utcnow)
     updated_at: datetime
-    from_teamwork_graph: bool = True
+    from_teamwork_graph: bool = False
     allowed_users: list[str] | None = None
 
     def model_post_init(self, __context: object) -> None:
         if not self.evidence_id:
             self.evidence_id = f"eval:{self.external_id}"
         if self.source_type == "graph_connector":
+            self.from_teamwork_graph = True
+            self.source = "teamwork_graph"
+        elif self.from_teamwork_graph and self.source == "confluence":
             self.source = "teamwork_graph"
 
 
