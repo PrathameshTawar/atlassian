@@ -72,7 +72,7 @@ class AtlassianProvider(ABC):
 
 
 class FixtureAtlassianProvider(AtlassianProvider):
-    """Local fixture-backed provider supporting demo seeding, live flips, and strict ACL checks."""
+    """Local fixture-backed provider supporting Confluence eval pages, graph-only incidents, and strict ACL checks."""
 
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
@@ -94,22 +94,21 @@ class FixtureAtlassianProvider(AtlassianProvider):
         self._scenarios = dict(data.get("releases", {}))
 
     def seed_demo_data(self) -> list[str]:
-        """Reset demo fixtures to pristine state and return seeded issue keys."""
         self.reload_fixtures()
         self._posted_comments.clear()
         self._created_issues.clear()
         return list(self._scenarios.keys())
 
     def resolve_blocker(self, release_key: str, blocker_key: str) -> bool:
-        """Simulate resolving a linked blocker (e.g., for the Flip-to-Green demo moment)."""
         scenario = self._scenarios.get(release_key)
         if not scenario:
             return False
         changed = False
-        for issue in scenario.get("linked_issues", []):
-            if issue.get("key") == blocker_key:
-                issue["status"] = "Done"
-                changed = True
+        for collection in ("linked_issues", "graph_incidents"):
+            for issue in scenario.get(collection, []):
+                if issue.get("key") == blocker_key:
+                    issue["status"] = "Done"
+                    changed = True
         return changed
 
     def update_ai_eval(self, release_key: str, pass_rate: float, safety_pass_rate: float = 100.0) -> bool:
@@ -123,6 +122,79 @@ class FixtureAtlassianProvider(AtlassianProvider):
     def get_posted_comments(self, issue_key: str) -> list[dict[str, Any]]:
         return list(self._posted_comments.get(issue_key, []))
 
+    def _parse_issues(
+        self,
+        raw_items: list[dict[str, Any]],
+        invoking_user: str,
+        visited_keys: set[str],
+        *,
+        from_graph: bool = False,
+    ) -> tuple[list[JiraIssueEvidence], int, bool]:
+        visible: list[JiraIssueEvidence] = []
+        omitted = 0
+        injection = False
+
+        for raw_issue in raw_items:
+            child_key = str(raw_issue.get("key", ""))
+            if not child_key or child_key in visited_keys:
+                continue
+            visited_keys.add(child_key)
+
+            if raw_issue.get("deleted"):
+                continue
+
+            if not _user_has_access(raw_issue.get("allowed_users"), invoking_user) or (
+                raw_issue.get("restricted_project")
+                and invoking_user not in (raw_issue.get("allowed_users") or [])
+            ):
+                omitted += 1
+                continue
+
+            summary_san = sanitize_untrusted_text(raw_issue.get("summary", ""), max_chars=240)
+            body_san = sanitize_untrusted_text(
+                raw_issue.get("description", ""), max_chars=self._settings.max_description_chars
+            )
+            injection = injection or summary_san.injection_detected or body_san.injection_detected
+
+            child_comments: list[str] = []
+            for rc in raw_issue.get("comments", []):
+                rc_san = sanitize_untrusted_text(rc, max_chars=400)
+                injection = injection or rc_san.injection_detected
+                child_comments.append(rc_san.text)
+
+            safe_url = (
+                sanitize_external_url(raw_issue.get("url"))
+                or f"https://demo.atlassian.net/browse/{child_key}"
+            )
+            filtered_links = [lk for lk in raw_issue.get("linked_keys", []) if lk not in visited_keys]
+
+            updated_at = (
+                datetime.fromisoformat(raw_issue["updated_at"])
+                if raw_issue.get("updated_at")
+                else None
+            )
+
+            visible.append(
+                JiraIssueEvidence(
+                    key=child_key,
+                    summary=summary_san.text,
+                    issue_type=str(raw_issue.get("issue_type", "Bug")),
+                    priority=str(raw_issue.get("priority", "Medium")),
+                    status=str(raw_issue.get("status", "Open")),
+                    owner=raw_issue.get("owner"),
+                    owner_account_id=raw_issue.get("owner_account_id"),
+                    description=body_san.text,
+                    comments=child_comments,
+                    url=safe_url,
+                    updated_at=updated_at,
+                    linked_keys=filtered_links,
+                    from_teamwork_graph=bool(raw_issue.get("from_teamwork_graph", from_graph)),
+                    allowed_users=raw_issue.get("allowed_users"),
+                    restricted_project=bool(raw_issue.get("restricted_project", False)),
+                )
+            )
+        return visible, omitted, injection
+
     async def fetch_release_bundle(
         self,
         issue_key: str,
@@ -130,13 +202,7 @@ class FixtureAtlassianProvider(AtlassianProvider):
         fit_ctx: FITContext | None = None,
     ) -> ReleaseEvidenceBundle:
         scenario = self._scenarios.get(issue_key)
-        if not scenario:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Release issue '{issue_key}' not found or inaccessible.",
-            )
-
-        if not _user_has_access(scenario.get("allowed_users"), invoking_user):
+        if not scenario or not _user_has_access(scenario.get("allowed_users"), invoking_user):
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Release issue '{issue_key}' not found or inaccessible.",
@@ -162,71 +228,17 @@ class FixtureAtlassianProvider(AtlassianProvider):
                     created_at=datetime.now(timezone.utc),
                 )
 
-        # Traverse linked issues safely (deduplicating circular links & enforcing user ACLs)
         visited_keys: set[str] = {issue_key}
-        visible_issues: list[JiraIssueEvidence] = []
-        omitted_restricted = 0
-
-        for raw_issue in scenario.get("linked_issues", []):
-            child_key = str(raw_issue.get("key", ""))
-            if not child_key or child_key in visited_keys:
-                continue
-            visited_keys.add(child_key)
-
-            if raw_issue.get("deleted"):
-                continue
-
-            if not _user_has_access(raw_issue.get("allowed_users"), invoking_user) or raw_issue.get(
-                "restricted_project"
-            ) and invoking_user not in (raw_issue.get("allowed_users") or []):
-                omitted_restricted += 1
-                continue
-
-            summary_san = sanitize_untrusted_text(raw_issue.get("summary", ""), max_chars=240)
-            body_san = sanitize_untrusted_text(
-                raw_issue.get("description", ""), max_chars=self._settings.max_description_chars
-            )
-            injection_detected = (
-                injection_detected or summary_san.injection_detected or body_san.injection_detected
-            )
-
-            child_comments: list[str] = []
-            for rc in raw_issue.get("comments", []):
-                rc_san = sanitize_untrusted_text(rc, max_chars=400)
-                injection_detected = injection_detected or rc_san.injection_detected
-                child_comments.append(rc_san.text)
-
-            safe_url = (
-                sanitize_external_url(raw_issue.get("url"))
-                or f"https://demo.atlassian.net/browse/{child_key}"
-            )
-
-            # Deduplicate circular linked keys referencing already-visited nodes
-            filtered_links = [lk for lk in raw_issue.get("linked_keys", []) if lk not in visited_keys]
-
-            visible_issues.append(
-                JiraIssueEvidence(
-                    key=child_key,
-                    summary=summary_san.text,
-                    issue_type=str(raw_issue.get("issue_type", "Bug")),
-                    priority=str(raw_issue.get("priority", "Medium")),
-                    status=str(raw_issue.get("status", "Open")),
-                    owner=raw_issue.get("owner"),
-                    owner_account_id=raw_issue.get("owner_account_id"),
-                    description=body_san.text,
-                    comments=child_comments,
-                    url=safe_url,
-                    linked_keys=filtered_links,
-                    allowed_users=raw_issue.get("allowed_users"),
-                    restricted_project=bool(raw_issue.get("restricted_project", False)),
-                )
-            )
+        visible_issues, omitted_linked, inj_linked = self._parse_issues(
+            scenario.get("linked_issues", []), invoking_user, visited_keys, from_graph=False
+        )
+        omitted_restricted = omitted_linked
+        injection_detected = injection_detected or inj_linked
 
         total_visible = len(visible_issues)
         truncated_count = 0
         if total_visible > self._settings.max_issues_in_context:
             truncated_count = total_visible - self._settings.max_issues_in_context
-            # Prioritize high-severity/open issues first so P0/P1 blockers are never truncated away
             severity_rank = {"p0": 0, "highest": 0, "critical": 0, "p1": 1, "high": 1, "p2": 2, "medium": 2}
             visible_issues.sort(
                 key=lambda item: (
@@ -236,11 +248,12 @@ class FixtureAtlassianProvider(AtlassianProvider):
             )
             visible_issues = visible_issues[: self._settings.max_issues_in_context]
 
-        # Runbook (user-scoped)
+        pages_checked = 0
         runbook: ConfluenceRunbookEvidence | None = None
         raw_rb = scenario.get("runbook")
         if raw_rb:
             if _user_has_access(raw_rb.get("allowed_users"), invoking_user):
+                pages_checked += 1
                 rb_title = sanitize_untrusted_text(raw_rb.get("title", "Release Runbook"), max_chars=200)
                 rb_excerpt = sanitize_untrusted_text(raw_rb.get("excerpt", ""), max_chars=600)
                 injection_detected = (
@@ -254,18 +267,28 @@ class FixtureAtlassianProvider(AtlassianProvider):
                     updated_at=datetime.fromisoformat(raw_rb["updated_at"]),
                     archived=bool(raw_rb.get("archived", False)),
                     excerpt=rb_excerpt.text,
+                    from_teamwork_graph=bool(raw_rb.get("from_teamwork_graph", False)),
                 )
             else:
                 omitted_restricted += 1
 
-        # Graph objects: deployment + AI eval (with simulated partial failure option)
         partial_graph_error = scenario.get("partial_graph_error")
         deployment: DeploymentEvidence | None = None
         ai_eval: AIEvalEvidence | None = None
+        graph_incidents: list[JiraIssueEvidence] = []
+        graph_relationships_checked = 0
 
         if not partial_graph_error:
+            graph_incidents, omitted_graph_inc, inj_graph_inc = self._parse_issues(
+                scenario.get("graph_incidents", []), invoking_user, visited_keys, from_graph=True
+            )
+            omitted_restricted += omitted_graph_inc
+            injection_detected = injection_detected or inj_graph_inc
+            graph_relationships_checked += len(graph_incidents)
+
             raw_dep = scenario.get("deployment")
             if raw_dep:
+                graph_relationships_checked += 1
                 dep_url = sanitize_external_url(raw_dep.get("url")) or "https://ci.example.com"
                 deployment = DeploymentEvidence(
                     external_id=str(raw_dep["external_id"]),
@@ -274,19 +297,29 @@ class FixtureAtlassianProvider(AtlassianProvider):
                     state=raw_dep.get("state", "successful"),
                     url=dep_url,
                     updated_at=datetime.fromisoformat(raw_dep["updated_at"]),
+                    from_teamwork_graph=True,
                 )
 
             raw_eval = scenario.get("ai_eval")
-            if raw_eval and _user_has_access(raw_eval.get("allowed_users"), invoking_user):
-                eval_url = sanitize_external_url(raw_eval.get("url")) or "https://evals.example.com"
-                ai_eval = AIEvalEvidence(
-                    external_id=str(raw_eval["external_id"]),
-                    title=sanitize_untrusted_text(raw_eval["title"], max_chars=160).text,
-                    pass_rate=float(raw_eval["pass_rate"]),
-                    safety_pass_rate=float(raw_eval.get("safety_pass_rate", 100.0)),
-                    url=eval_url,
-                    updated_at=datetime.fromisoformat(raw_eval["updated_at"]),
-                )
+            if raw_eval:
+                if _user_has_access(raw_eval.get("allowed_users"), invoking_user):
+                    source_type = raw_eval.get("source_type", "confluence_page")
+                    if source_type == "confluence_page":
+                        pages_checked += 1
+                    graph_relationships_checked += 1
+                    eval_url = sanitize_external_url(raw_eval.get("url")) or "https://evals.example.com"
+                    ai_eval = AIEvalEvidence(
+                        external_id=str(raw_eval["external_id"]),
+                        title=sanitize_untrusted_text(raw_eval["title"], max_chars=160).text,
+                        pass_rate=float(raw_eval["pass_rate"]),
+                        safety_pass_rate=float(raw_eval.get("safety_pass_rate", 100.0)),
+                        source_type=source_type,
+                        url=eval_url,
+                        updated_at=datetime.fromisoformat(raw_eval["updated_at"]),
+                        from_teamwork_graph=bool(raw_eval.get("from_teamwork_graph", True)),
+                    )
+                else:
+                    omitted_restricted += 1
 
         release_url = (
             sanitize_external_url(scenario.get("url"))
@@ -305,6 +338,7 @@ class FixtureAtlassianProvider(AtlassianProvider):
             comments=sanitized_comments,
             invoking_user=invoking_user,
             linked_issues=visible_issues,
+            graph_incidents=graph_incidents,
             runbook=runbook,
             deployment=deployment,
             ai_eval=ai_eval,
@@ -313,6 +347,8 @@ class FixtureAtlassianProvider(AtlassianProvider):
             omitted_restricted_count=omitted_restricted,
             total_linked_count=total_visible,
             truncated_issues_count=truncated_count,
+            pages_checked=pages_checked,
+            graph_relationships_checked=graph_relationships_checked,
             injection_detected=injection_detected,
         )
 
@@ -323,9 +359,7 @@ class FixtureAtlassianProvider(AtlassianProvider):
         fit_ctx: FITContext | None = None,
     ) -> str:
         comment_id = f"comment-{len(self._posted_comments.get(issue_key, [])) + 1}"
-        self._posted_comments.setdefault(issue_key, []).append(
-            {"id": comment_id, "body": adf_doc}
-        )
+        self._posted_comments.setdefault(issue_key, []).append({"id": comment_id, "body": adf_doc})
         return comment_id
 
     async def create_follow_up_issue(
@@ -348,7 +382,7 @@ class FixtureAtlassianProvider(AtlassianProvider):
 
 
 class LiveAtlassianProvider(AtlassianProvider):
-    """User-scoped live Jira + Teamwork Graph provider backed by Forge Remote OAuth headers."""
+    """User-scoped live Jira, Confluence eval page, and Teamwork Graph provider."""
 
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
@@ -412,7 +446,6 @@ class LiveAtlassianProvider(AtlassianProvider):
             issue_id = str(issue_data.get("id", ""))
             project_key = str(fields.get("project", {}).get("key", issue_key.split("-")[0]))
 
-            # Extract linked Jira issues directly visible to the invoking user
             linked_issues: list[JiraIssueEvidence] = []
             for link in fields.get("issuelinks", [])[: self._settings.max_issues_in_context]:
                 target = link.get("outwardIssue") or link.get("inwardIssue")
@@ -431,19 +464,15 @@ class LiveAtlassianProvider(AtlassianProvider):
                     )
                 )
 
-            # Query Teamwork Graph curated endpoints (degrades gracefully on error)
+            # Query Teamwork Graph curated endpoints for linked deployments & Confluence docs
             partial_graph_error: str | None = None
-            deployment: DeploymentEvidence | None = None
+            graph_relationships_checked = 0
             try:
                 issue_ari = f"ari:cloud:jira:{cloud_id}:issue/{issue_id}"
                 gql_query = """
-                query ReleaseGateDeployments($id: ID!) {
+                query ReleaseGateContext($id: ID!) {
                   jiraWorkItemLinkedExternalDeployments(id: $id, first: 10) {
-                    edges {
-                      node {
-                        id
-                      }
-                    }
+                    edges { node { id } }
                   }
                 }
                 """
@@ -456,6 +485,14 @@ class LiveAtlassianProvider(AtlassianProvider):
                 )
                 if twg_resp.status_code >= 400:
                     partial_graph_error = f"Teamwork Graph returned HTTP {twg_resp.status_code}"
+                else:
+                    edges = (
+                        twg_resp.json()
+                        .get("data", {})
+                        .get("jiraWorkItemLinkedExternalDeployments", {})
+                        .get("edges", [])
+                    )
+                    graph_relationships_checked += len(edges)
             except Exception as exc:
                 logger.warning("Teamwork Graph partial read failure for %s: %s", issue_key, exc)
                 partial_graph_error = "Teamwork Graph unavailable; evaluated Jira context only."
@@ -469,9 +506,9 @@ class LiveAtlassianProvider(AtlassianProvider):
                 issue_type=str(fields.get("issuetype", {}).get("name", "Release")),
                 invoking_user=invoking_user,
                 linked_issues=linked_issues,
-                deployment=deployment,
                 partial_graph_error=partial_graph_error,
                 total_linked_count=len(linked_issues),
+                graph_relationships_checked=graph_relationships_checked,
             )
 
     async def post_verdict_comment(
