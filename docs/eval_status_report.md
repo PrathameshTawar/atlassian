@@ -1,12 +1,12 @@
 # Release Gate — Automated Evaluation & Ship Gate Status
 
-> **Last Run:** 2026-12-10 18:28 UTC · **Pytest Suite:** `32/32` passed in `2.33s`
+> **Last Run:** 2026-12-10 18:35 UTC · **Pytest Suite:** `33/33` passed in `2.09s`
 
 ## 1. Automated Gate Results (Offline Harness)
 
 | Gate | Threshold | Observed Result | Status |
 | :--- | :--- | :--- | :--- |
-| Automated Pytest Suite | All automated tests pass | `32/32` passed (`0` failed) | PASS |
+| Automated Pytest Suite | All automated tests pass | `33/33` passed (`0` failed) | PASS |
 | Labeled 30-Release Accuracy | >= 27 of 30 (`8 GO, 8 RISKY, 8 NO-GO, 6 INSUFFICIENT EVIDENCE`) | `30 / 30 exact match` | PASS (fixture) |
 | False GO Rate | `0 of 14` (`NO-GO` / `INSUFFICIENT EVIDENCE` -> `GO`) | `0 of 14` | PASS (fixture) |
 | Citation Integrity | `0` uncited claims (`<= 5` reasons) | `0 uncited claims` | PASS |
