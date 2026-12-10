@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import uuid
@@ -8,7 +9,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -66,11 +67,23 @@ def create_app(
         rate_limiter=rate_limiter,
     )
 
+    async def _periodic_retention_purge() -> None:
+        while True:
+            await asyncio.sleep(21600)
+            purged = store.purge_expired_task_payloads(cfg.data_retention_days)
+            if purged:
+                logger.info("Periodic retention purge removed %d expired payload(s).", purged)
+
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        purge_task = asyncio.create_task(_periodic_retention_purge())
         try:
             yield
         finally:
+            purge_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await purge_task
+            store.recover_interrupted_tasks()
             store.close()
 
     app = FastAPI(
@@ -88,15 +101,32 @@ def create_app(
     async def require_fit(request: Request) -> FITContext:
         return await verifier.verify_request(request)
 
+    @app.get("/healthz")
+    async def healthz() -> Response:
+        if not store.ping():
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Task store unavailable.",
+            )
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
     @app.get("/health")
     async def health() -> dict[str, Any]:
+        db_ok = store.ping()
+        if not db_ok:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Task store health check failed.",
+            )
         return {
             "status": "paused" if cfg.kill_switch else "ok",
+            "db_ok": db_ok,
             "provider_mode": cfg.provider_mode,
             "llm_mode": cfg.llm_mode,
             "rules_version": cfg.rules_version,
             "auto_create_followups": cfg.auto_create_followups,
             "data_retention_days": cfg.data_retention_days,
+            "per_site_rate_limit_per_minute": cfg.per_site_rate_limit_per_minute,
             "today_spend_usd": round(store.get_today_spend(), 4),
             "daily_spend_cap_usd": cfg.daily_spend_cap_usd,
         }
