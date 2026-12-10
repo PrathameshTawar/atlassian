@@ -26,6 +26,8 @@ from app.storage.task_store import TaskStore
 logger = logging.getLogger("release_gate.engine")
 
 ISSUE_KEY_RE = re.compile(r"\b([A-Z][A-Z0-9_]+-\d+)\b")
+URL_IN_TEXT_RE = re.compile(r"https?://[^\s)\]>\"']+", re.IGNORECASE)
+METRIC_PCT_RE = re.compile(r"\b(\d+(?:\.\d+)?)%")
 AI_FILLER_RE = re.compile(r"^(as an ai[^.,]*[.,]\s*|i am an ai[^.,]*[.,]\s*)", re.IGNORECASE)
 
 
@@ -41,6 +43,35 @@ def _strip_hallucinated_keys(text: str, allowed_keys: set[str]) -> str:
         return key if key in allowed_keys else "[UNVERIFIED-KEY]"
 
     return ISSUE_KEY_RE.sub(_replace, text)
+
+
+def _extract_numeric_tokens(text: str) -> set[str]:
+    nums: set[str] = set()
+    for raw in re.findall(r"\b\d+(?:\.\d+)?\b", text):
+        try:
+            nums.add(f"{float(raw):g}")
+        except ValueError:
+            pass
+    return nums
+
+
+def _narrative_has_ungrounded_claims(
+    text: str,
+    allowed_numbers: set[str],
+    allowed_urls: set[str],
+) -> bool:
+    for url in URL_IN_TEXT_RE.findall(text):
+        cleaned_url = url.rstrip(".,;:")
+        if cleaned_url not in allowed_urls:
+            return True
+    for pct_raw in METRIC_PCT_RE.findall(text):
+        try:
+            pct_norm = f"{float(pct_raw):g}"
+        except ValueError:
+            continue
+        if pct_norm not in allowed_numbers:
+            return True
+    return False
 
 
 def _deterministic_narrative(release_key: str, policy: PolicyEvaluation) -> VerdictNarrative:
@@ -153,12 +184,14 @@ class VerdictEngine:
             "with zero filler like 'As an AI'. Output valid JSON matching VerdictNarrative."
         )
 
+        payload_json = json.dumps(prompt_payload)
+        allowed_numbers = _extract_numeric_tokens(payload_json)
         for attempt in range(2):
             try:
                 client = self._get_gemini_client()
                 prompt = (
                     f"{system_instruction}\n\nRetrieved policy evidence:\n"
-                    f"{json.dumps(prompt_payload)}"
+                    f"{payload_json}"
                 )
                 if attempt == 1:
                     prompt += "\nReturn strictly valid JSON matching VerdictNarrative with executive_summary <= 280 chars."
@@ -180,6 +213,16 @@ class VerdictEngine:
                 )
                 raw_text = getattr(response, "text", "") or ""
                 narrative = VerdictNarrative.model_validate_json(raw_text)
+                if _narrative_has_ungrounded_claims(
+                    f"{narrative.executive_summary}\n" + "\n".join(narrative.what_would_change),
+                    allowed_numbers,
+                    policy.allowed_urls,
+                ):
+                    logger.warning(
+                        "Gemini emitted ungrounded metric or unauthorized URL for %s; falling back to template.",
+                        release_key,
+                    )
+                    return fallback, f"{self._settings.gemini_model}-fallback"
                 narrative.executive_summary = _strip_hallucinated_keys(
                     _enforce_two_sentences(narrative.executive_summary), policy.allowed_keys
                 )
@@ -229,7 +272,7 @@ class VerdictEngine:
 
         policy = evaluate_release_policy(bundle=bundle, settings=self._settings)
         citation_check = validate_reason_citations(policy.reasons, policy.retrieved_evidence)
-        validated_reasons = citation_check.valid_reasons
+        validated_reasons = citation_check.valid_reasons[: self._settings.max_reasons]
         if citation_check.dropped_count > 0:
             policy.warnings.append(
                 f"Dropped {citation_check.dropped_count} unverified claim(s) not backed by retrieved evidence."
@@ -245,7 +288,7 @@ class VerdictEngine:
         final_actions: list[FollowUpAction] = []
         if should_create_tasks and policy.verdict == "NO-GO":
             for action in policy.proposed_actions:
-                existing = self._store.get_follow_up(bundle.release_key, action.blocker_id)
+                existing = self._store.get_follow_up(bundle.release_key, action.blocker_id, site_key=site_key)
                 if existing:
                     final_actions.append(
                         action.model_copy(
@@ -269,6 +312,7 @@ class VerdictEngine:
                         created_issue_key=created_key,
                         created_issue_url=created_url,
                         owner=action.owner,
+                        site_key=site_key,
                     )
                     final_actions.append(
                         action.model_copy(
@@ -280,9 +324,9 @@ class VerdictEngine:
                         )
                     )
 
-        prev_state = self._store.get_last_release_state(bundle.release_key)
+        prev_state = self._store.get_last_release_state(bundle.release_key, site_key=site_key)
         previous_verdict, change_note = _build_change_note(
-            prev_state, policy.verdict, policy.open_blocker_keys
+            prev_state, policy.verdict, policy.active_finding_keys
         )
 
         headline = (
@@ -354,7 +398,8 @@ class VerdictEngine:
         self._store.record_release_state(
             release_key=bundle.release_key,
             verdict=verdict.verdict,
-            open_blockers=policy.open_blocker_keys,
+            open_blockers=policy.active_finding_keys,
+            site_key=site_key,
         )
         self._store.record_audit(
             audit_id=audit_id,
