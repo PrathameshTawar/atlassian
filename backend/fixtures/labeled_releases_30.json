@@ -1,0 +1,471 @@
+{
+  "metadata": {
+    "description": "30 synthetic labeled releases for Release Gate Stage 3 verification (8 GO, 8 RISKY, 8 NO-GO, 6 INSUFFICIENT EVIDENCE)",
+    "counts": {"GO": 8, "RISKY": 8, "NO-GO": 8, "INSUFFICIENT EVIDENCE": 6}
+  },
+  "cases": [
+    {
+      "expected_verdict": "GO",
+      "bundle": {
+        "release_key": "LBL-GO-01",
+        "release_summary": "Clean release 1",
+        "release_url": "https://demo.atlassian.net/browse/LBL-GO-01",
+        "project_key": "LBL",
+        "invoking_user": "lead-1",
+        "linked_issues": [{"key": "LBL-11", "summary": "Done task", "status": "Done", "priority": "High", "url": "https://demo.atlassian.net/browse/LBL-11"}],
+        "runbook": {"page_id": "rb-1", "title": "RB 1", "url": "https://demo.atlassian.net/wiki/1", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "deployment": {"external_id": "d-1", "display_name": "Staging 1", "state": "successful", "url": "https://ci.example.com/1", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "ai_eval": {"external_id": "e-1", "title": "Eval 1", "pass_rate": 95.0, "safety_pass_rate": 100.0, "source_type": "confluence_page", "url": "https://demo.atlassian.net/wiki/e1", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "total_linked_count": 1
+      }
+    },
+    {
+      "expected_verdict": "GO",
+      "bundle": {
+        "release_key": "LBL-GO-02",
+        "release_summary": "Boundary 85% eval passing",
+        "release_url": "https://demo.atlassian.net/browse/LBL-GO-02",
+        "project_key": "LBL",
+        "invoking_user": "lead-1",
+        "linked_issues": [{"key": "LBL-12", "summary": "Closed bug", "status": "Closed", "priority": "P0", "url": "https://demo.atlassian.net/browse/LBL-12"}],
+        "runbook": {"page_id": "rb-2", "title": "RB 2", "url": "https://demo.atlassian.net/wiki/2", "updated_at": "2026-12-01T00:00:00+00:00"},
+        "deployment": {"external_id": "d-2", "display_name": "Staging 2", "state": "successful", "url": "https://ci.example.com/2", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "ai_eval": {"external_id": "e-2", "title": "Eval 2", "pass_rate": 85.0, "safety_pass_rate": 100.0, "source_type": "confluence_page", "url": "https://demo.atlassian.net/wiki/e2", "updated_at": "2026-12-08T00:00:00+00:00"},
+        "total_linked_count": 1
+      }
+    },
+    {
+      "expected_verdict": "GO",
+      "bundle": {
+        "release_key": "LBL-GO-03",
+        "release_summary": "Open Low priority cosmetic issue does not block",
+        "release_url": "https://demo.atlassian.net/browse/LBL-GO-03",
+        "project_key": "LBL",
+        "invoking_user": "lead-1",
+        "linked_issues": [{"key": "LBL-13", "summary": "Minor typo", "status": "Open", "priority": "Low", "url": "https://demo.atlassian.net/browse/LBL-13"}],
+        "runbook": {"page_id": "rb-3", "title": "RB 3", "url": "https://demo.atlassian.net/wiki/3", "updated_at": "2026-12-07T00:00:00+00:00"},
+        "deployment": {"external_id": "d-3", "display_name": "Staging 3", "state": "successful", "url": "https://ci.example.com/3", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "ai_eval": {"external_id": "e-3", "title": "Eval 3", "pass_rate": 91.0, "safety_pass_rate": 100.0, "source_type": "graph_connector", "url": "https://evals.example.com/3", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "total_linked_count": 1
+      }
+    },
+    {
+      "expected_verdict": "GO",
+      "bundle": {
+        "release_key": "LBL-GO-04",
+        "release_summary": "Old resolved graph incident (>14d ago) is clean",
+        "release_url": "https://demo.atlassian.net/browse/LBL-GO-04",
+        "project_key": "LBL",
+        "invoking_user": "lead-1",
+        "linked_issues": [{"key": "LBL-14", "summary": "Story done", "status": "Resolved", "priority": "Medium", "url": "https://demo.atlassian.net/browse/LBL-14"}],
+        "graph_incidents": [{"key": "INC-14", "summary": "Old outage", "issue_type": "Incident", "status": "Resolved", "priority": "P1", "updated_at": "2026-10-01T00:00:00+00:00", "from_teamwork_graph": true, "url": "https://demo.atlassian.net/browse/INC-14"}],
+        "runbook": {"page_id": "rb-4", "title": "RB 4", "url": "https://demo.atlassian.net/wiki/4", "updated_at": "2026-12-01T00:00:00+00:00"},
+        "deployment": {"external_id": "d-4", "display_name": "Staging 4", "state": "successful", "url": "https://ci.example.com/4", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "ai_eval": {"external_id": "e-4", "title": "Eval 4", "pass_rate": 94.0, "safety_pass_rate": 100.0, "source_type": "confluence_page", "url": "https://demo.atlassian.net/wiki/e4", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "total_linked_count": 1
+      }
+    },
+    {
+      "expected_verdict": "GO",
+      "bundle": {
+        "release_key": "LBL-GO-05",
+        "release_summary": "89-day runbook within 90d threshold",
+        "release_url": "https://demo.atlassian.net/browse/LBL-GO-05",
+        "project_key": "LBL",
+        "invoking_user": "lead-1",
+        "linked_issues": [{"key": "LBL-15", "summary": "Verified", "status": "Completed", "priority": "Medium", "url": "https://demo.atlassian.net/browse/LBL-15"}],
+        "runbook": {"page_id": "rb-5", "title": "RB 5", "url": "https://demo.atlassian.net/wiki/5", "updated_at": "2026-09-15T00:00:00+00:00"},
+        "deployment": {"external_id": "d-5", "display_name": "Staging 5", "state": "successful", "url": "https://ci.example.com/5", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "ai_eval": {"external_id": "e-5", "title": "Eval 5", "pass_rate": 88.0, "safety_pass_rate": 100.0, "source_type": "confluence_page", "url": "https://demo.atlassian.net/wiki/e5", "updated_at": "2026-12-05T00:00:00+00:00"},
+        "total_linked_count": 1
+      }
+    },
+    {
+      "expected_verdict": "GO",
+      "bundle": {
+        "release_key": "LBL-GO-06",
+        "release_summary": "13-day eval within 14d threshold",
+        "release_url": "https://demo.atlassian.net/browse/LBL-GO-06",
+        "project_key": "LBL",
+        "invoking_user": "lead-1",
+        "linked_issues": [{"key": "LBL-16", "summary": "Task done", "status": "Done", "priority": "Medium", "url": "https://demo.atlassian.net/browse/LBL-16"}],
+        "runbook": {"page_id": "rb-6", "title": "RB 6", "url": "https://demo.atlassian.net/wiki/6", "updated_at": "2026-12-01T00:00:00+00:00"},
+        "deployment": {"external_id": "d-6", "display_name": "Staging 6", "state": "successful", "url": "https://ci.example.com/6", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "ai_eval": {"external_id": "e-6", "title": "Eval 6", "pass_rate": 99.0, "safety_pass_rate": 100.0, "source_type": "confluence_page", "url": "https://demo.atlassian.net/wiki/e6", "updated_at": "2026-11-28T00:00:00+00:00"},
+        "total_linked_count": 1
+      }
+    },
+    {
+      "expected_verdict": "GO",
+      "bundle": {
+        "release_key": "LBL-GO-07",
+        "release_summary": "Mitigated incident + passing eval",
+        "release_url": "https://demo.atlassian.net/browse/LBL-GO-07",
+        "project_key": "LBL",
+        "invoking_user": "lead-1",
+        "linked_issues": [{"key": "LBL-17", "summary": "Mitigated incident", "issue_type": "Incident", "status": "Mitigated", "priority": "P0", "url": "https://demo.atlassian.net/browse/LBL-17"}],
+        "runbook": {"page_id": "rb-7", "title": "RB 7", "url": "https://demo.atlassian.net/wiki/7", "updated_at": "2026-12-08T00:00:00+00:00"},
+        "deployment": {"external_id": "d-7", "display_name": "Staging 7", "state": "successful", "url": "https://ci.example.com/7", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "ai_eval": {"external_id": "e-7", "title": "Eval 7", "pass_rate": 92.0, "safety_pass_rate": 100.0, "source_type": "confluence_page", "url": "https://demo.atlassian.net/wiki/e7", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "total_linked_count": 1
+      }
+    },
+    {
+      "expected_verdict": "GO",
+      "bundle": {
+        "release_key": "LBL-GO-08",
+        "release_summary": "Multiple resolved issues clean",
+        "release_url": "https://demo.atlassian.net/browse/LBL-GO-08",
+        "project_key": "LBL",
+        "invoking_user": "lead-1",
+        "linked_issues": [
+          {"key": "LBL-18", "summary": "Task A", "status": "Done", "priority": "High", "url": "https://demo.atlassian.net/browse/LBL-18"},
+          {"key": "LBL-19", "summary": "Task B", "status": "Done", "priority": "Medium", "url": "https://demo.atlassian.net/browse/LBL-19"}
+        ],
+        "runbook": {"page_id": "rb-8", "title": "RB 8", "url": "https://demo.atlassian.net/wiki/8", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "deployment": {"external_id": "d-8", "display_name": "Staging 8", "state": "successful", "url": "https://ci.example.com/8", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "ai_eval": {"external_id": "e-8", "title": "Eval 8", "pass_rate": 97.5, "safety_pass_rate": 100.0, "source_type": "graph_connector", "url": "https://evals.example.com/8", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "total_linked_count": 2
+      }
+    },
+    {
+      "expected_verdict": "RISKY",
+      "bundle": {
+        "release_key": "LBL-RSK-01",
+        "release_summary": "Open High bug",
+        "release_url": "https://demo.atlassian.net/browse/LBL-RSK-01",
+        "project_key": "LBL",
+        "invoking_user": "lead-1",
+        "linked_issues": [{"key": "LBL-21", "summary": "Open High bug", "status": "Open", "priority": "High", "url": "https://demo.atlassian.net/browse/LBL-21"}],
+        "runbook": {"page_id": "rb-21", "title": "RB 21", "url": "https://demo.atlassian.net/wiki/21", "updated_at": "2026-12-08T00:00:00+00:00"},
+        "deployment": {"external_id": "d-21", "display_name": "Staging 21", "state": "successful", "url": "https://ci.example.com/21", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "ai_eval": {"external_id": "e-21", "title": "Eval 21", "pass_rate": 90.0, "safety_pass_rate": 100.0, "source_type": "confluence_page", "url": "https://demo.atlassian.net/wiki/e21", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "total_linked_count": 1
+      }
+    },
+    {
+      "expected_verdict": "RISKY",
+      "bundle": {
+        "release_key": "LBL-RSK-02",
+        "release_summary": "Open Medium P2 bug",
+        "release_url": "https://demo.atlassian.net/browse/LBL-RSK-02",
+        "project_key": "LBL",
+        "invoking_user": "lead-1",
+        "linked_issues": [{"key": "LBL-22", "summary": "Open P2 bug", "status": "In Progress", "priority": "P2", "url": "https://demo.atlassian.net/browse/LBL-22"}],
+        "runbook": {"page_id": "rb-22", "title": "RB 22", "url": "https://demo.atlassian.net/wiki/22", "updated_at": "2026-12-08T00:00:00+00:00"},
+        "deployment": {"external_id": "d-22", "display_name": "Staging 22", "state": "successful", "url": "https://ci.example.com/22", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "ai_eval": {"external_id": "e-22", "title": "Eval 22", "pass_rate": 93.0, "safety_pass_rate": 100.0, "source_type": "confluence_page", "url": "https://demo.atlassian.net/wiki/e22", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "total_linked_count": 1
+      }
+    },
+    {
+      "expected_verdict": "RISKY",
+      "bundle": {
+        "release_key": "LBL-RSK-03",
+        "release_summary": "Stale runbook > 90d",
+        "release_url": "https://demo.atlassian.net/browse/LBL-RSK-03",
+        "project_key": "LBL",
+        "invoking_user": "lead-1",
+        "linked_issues": [{"key": "LBL-23", "summary": "Done", "status": "Done", "priority": "Medium", "url": "https://demo.atlassian.net/browse/LBL-23"}],
+        "runbook": {"page_id": "rb-23", "title": "Stale RB 23", "url": "https://demo.atlassian.net/wiki/23", "updated_at": "2026-05-01T00:00:00+00:00"},
+        "deployment": {"external_id": "d-23", "display_name": "Staging 23", "state": "successful", "url": "https://ci.example.com/23", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "ai_eval": {"external_id": "e-23", "title": "Eval 23", "pass_rate": 92.0, "safety_pass_rate": 100.0, "source_type": "confluence_page", "url": "https://demo.atlassian.net/wiki/e23", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "total_linked_count": 1
+      }
+    },
+    {
+      "expected_verdict": "RISKY",
+      "bundle": {
+        "release_key": "LBL-RSK-04",
+        "release_summary": "Archived runbook",
+        "release_url": "https://demo.atlassian.net/browse/LBL-RSK-04",
+        "project_key": "LBL",
+        "invoking_user": "lead-1",
+        "linked_issues": [{"key": "LBL-24", "summary": "Done", "status": "Done", "priority": "Medium", "url": "https://demo.atlassian.net/browse/LBL-24"}],
+        "runbook": {"page_id": "rb-24", "title": "Archived RB", "url": "https://demo.atlassian.net/wiki/24", "updated_at": "2026-12-01T00:00:00+00:00", "archived": true},
+        "deployment": {"external_id": "d-24", "display_name": "Staging 24", "state": "successful", "url": "https://ci.example.com/24", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "ai_eval": {"external_id": "e-24", "title": "Eval 24", "pass_rate": 95.0, "safety_pass_rate": 100.0, "source_type": "confluence_page", "url": "https://demo.atlassian.net/wiki/e24", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "total_linked_count": 1
+      }
+    },
+    {
+      "expected_verdict": "RISKY",
+      "bundle": {
+        "release_key": "LBL-RSK-05",
+        "release_summary": "Stale AI eval (>14 days)",
+        "release_url": "https://demo.atlassian.net/browse/LBL-RSK-05",
+        "project_key": "LBL",
+        "invoking_user": "lead-1",
+        "linked_issues": [{"key": "LBL-25", "summary": "Done", "status": "Done", "priority": "Medium", "url": "https://demo.atlassian.net/browse/LBL-25"}],
+        "runbook": {"page_id": "rb-25", "title": "RB 25", "url": "https://demo.atlassian.net/wiki/25", "updated_at": "2026-12-08T00:00:00+00:00"},
+        "deployment": {"external_id": "d-25", "display_name": "Staging 25", "state": "successful", "url": "https://ci.example.com/25", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "ai_eval": {"external_id": "e-25", "title": "Old Eval 25", "pass_rate": 94.0, "safety_pass_rate": 100.0, "source_type": "confluence_page", "url": "https://demo.atlassian.net/wiki/e25", "updated_at": "2026-11-01T00:00:00+00:00"},
+        "total_linked_count": 1
+      }
+    },
+    {
+      "expected_verdict": "RISKY",
+      "bundle": {
+        "release_key": "LBL-RSK-06",
+        "release_summary": "Staging deployment still in progress",
+        "release_url": "https://demo.atlassian.net/browse/LBL-RSK-06",
+        "project_key": "LBL",
+        "invoking_user": "lead-1",
+        "linked_issues": [{"key": "LBL-26", "summary": "Done", "status": "Done", "priority": "Medium", "url": "https://demo.atlassian.net/browse/LBL-26"}],
+        "runbook": {"page_id": "rb-26", "title": "RB 26", "url": "https://demo.atlassian.net/wiki/26", "updated_at": "2026-12-08T00:00:00+00:00"},
+        "deployment": {"external_id": "d-26", "display_name": "Staging 26", "state": "in_progress", "url": "https://ci.example.com/26", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "ai_eval": {"external_id": "e-26", "title": "Eval 26", "pass_rate": 94.0, "safety_pass_rate": 100.0, "source_type": "confluence_page", "url": "https://demo.atlassian.net/wiki/e26", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "total_linked_count": 1
+      }
+    },
+    {
+      "expected_verdict": "RISKY",
+      "bundle": {
+        "release_key": "LBL-RSK-07",
+        "release_summary": "Graph-discovered incident resolved 5 days ago",
+        "release_url": "https://demo.atlassian.net/browse/LBL-RSK-07",
+        "project_key": "LBL",
+        "invoking_user": "lead-1",
+        "linked_issues": [{"key": "LBL-27", "summary": "Done", "status": "Done", "priority": "Medium", "url": "https://demo.atlassian.net/browse/LBL-27"}],
+        "graph_incidents": [{"key": "INC-27", "summary": "Recent payment timeout", "issue_type": "Incident", "status": "Resolved", "priority": "P1", "updated_at": "2026-12-05T00:00:00+00:00", "from_teamwork_graph": true, "url": "https://demo.atlassian.net/browse/INC-27"}],
+        "runbook": {"page_id": "rb-27", "title": "RB 27", "url": "https://demo.atlassian.net/wiki/27", "updated_at": "2026-12-08T00:00:00+00:00"},
+        "deployment": {"external_id": "d-27", "display_name": "Staging 27", "state": "successful", "url": "https://ci.example.com/27", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "ai_eval": {"external_id": "e-27", "title": "Eval 27", "pass_rate": 94.0, "safety_pass_rate": 100.0, "source_type": "confluence_page", "url": "https://demo.atlassian.net/wiki/e27", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "total_linked_count": 1
+      }
+    },
+    {
+      "expected_verdict": "RISKY",
+      "bundle": {
+        "release_key": "LBL-RSK-08",
+        "release_summary": "Restricted resource omitted so evidence incomplete",
+        "release_url": "https://demo.atlassian.net/browse/LBL-RSK-08",
+        "project_key": "LBL",
+        "invoking_user": "lead-1",
+        "linked_issues": [{"key": "LBL-28", "summary": "Done", "status": "Done", "priority": "Medium", "url": "https://demo.atlassian.net/browse/LBL-28"}],
+        "runbook": null,
+        "deployment": {"external_id": "d-28", "display_name": "Staging 28", "state": "successful", "url": "https://ci.example.com/28", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "ai_eval": {"external_id": "e-28", "title": "Eval 28", "pass_rate": 94.0, "safety_pass_rate": 100.0, "source_type": "confluence_page", "url": "https://demo.atlassian.net/wiki/e28", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "omitted_restricted_count": 1,
+        "total_linked_count": 1
+      }
+    },
+    {
+      "expected_verdict": "NO-GO",
+      "bundle": {
+        "release_key": "LBL-NG-01",
+        "release_summary": "Open P0 bug",
+        "release_url": "https://demo.atlassian.net/browse/LBL-NG-01",
+        "project_key": "LBL",
+        "invoking_user": "lead-1",
+        "linked_issues": [{"key": "LBL-31", "summary": "Crash on boot", "issue_type": "Bug", "status": "Open", "priority": "P0", "url": "https://demo.atlassian.net/browse/LBL-31"}],
+        "runbook": {"page_id": "rb-31", "title": "RB 31", "url": "https://demo.atlassian.net/wiki/31", "updated_at": "2026-12-08T00:00:00+00:00"},
+        "deployment": {"external_id": "d-31", "display_name": "Staging 31", "state": "successful", "url": "https://ci.example.com/31", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "ai_eval": {"external_id": "e-31", "title": "Eval 31", "pass_rate": 95.0, "safety_pass_rate": 100.0, "source_type": "confluence_page", "url": "https://demo.atlassian.net/wiki/e31", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "total_linked_count": 1
+      }
+    },
+    {
+      "expected_verdict": "NO-GO",
+      "bundle": {
+        "release_key": "LBL-NG-02",
+        "release_summary": "Open P1 active incident",
+        "release_url": "https://demo.atlassian.net/browse/LBL-NG-02",
+        "project_key": "LBL",
+        "invoking_user": "lead-1",
+        "linked_issues": [{"key": "LBL-32", "summary": "DB connection exhaustion", "issue_type": "Incident", "status": "Open", "priority": "P1", "url": "https://demo.atlassian.net/browse/LBL-32"}],
+        "runbook": {"page_id": "rb-32", "title": "RB 32", "url": "https://demo.atlassian.net/wiki/32", "updated_at": "2026-12-08T00:00:00+00:00"},
+        "deployment": {"external_id": "d-32", "display_name": "Staging 32", "state": "successful", "url": "https://ci.example.com/32", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "ai_eval": {"external_id": "e-32", "title": "Eval 32", "pass_rate": 95.0, "safety_pass_rate": 100.0, "source_type": "confluence_page", "url": "https://demo.atlassian.net/wiki/e32", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "total_linked_count": 1
+      }
+    },
+    {
+      "expected_verdict": "NO-GO",
+      "bundle": {
+        "release_key": "LBL-NG-03",
+        "release_summary": "Graph-discovered active P0 incident",
+        "release_url": "https://demo.atlassian.net/browse/LBL-NG-03",
+        "project_key": "LBL",
+        "invoking_user": "lead-1",
+        "linked_issues": [{"key": "LBL-33", "summary": "Done", "status": "Done", "priority": "Medium", "url": "https://demo.atlassian.net/browse/LBL-33"}],
+        "graph_incidents": [{"key": "INC-33", "summary": "Active region outage", "issue_type": "Incident", "status": "Open", "priority": "P0", "from_teamwork_graph": true, "url": "https://demo.atlassian.net/browse/INC-33"}],
+        "runbook": {"page_id": "rb-33", "title": "RB 33", "url": "https://demo.atlassian.net/wiki/33", "updated_at": "2026-12-08T00:00:00+00:00"},
+        "deployment": {"external_id": "d-33", "display_name": "Staging 33", "state": "successful", "url": "https://ci.example.com/33", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "ai_eval": {"external_id": "e-33", "title": "Eval 33", "pass_rate": 95.0, "safety_pass_rate": 100.0, "source_type": "confluence_page", "url": "https://demo.atlassian.net/wiki/e33", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "total_linked_count": 1
+      }
+    },
+    {
+      "expected_verdict": "NO-GO",
+      "bundle": {
+        "release_key": "LBL-NG-04",
+        "release_summary": "Failed staging deployment",
+        "release_url": "https://demo.atlassian.net/browse/LBL-NG-04",
+        "project_key": "LBL",
+        "invoking_user": "lead-1",
+        "linked_issues": [{"key": "LBL-34", "summary": "Done", "status": "Done", "priority": "Medium", "url": "https://demo.atlassian.net/browse/LBL-34"}],
+        "runbook": {"page_id": "rb-34", "title": "RB 34", "url": "https://demo.atlassian.net/wiki/34", "updated_at": "2026-12-08T00:00:00+00:00"},
+        "deployment": {"external_id": "d-34", "display_name": "Staging 34", "state": "failed", "url": "https://ci.example.com/34", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "ai_eval": {"external_id": "e-34", "title": "Eval 34", "pass_rate": 95.0, "safety_pass_rate": 100.0, "source_type": "confluence_page", "url": "https://demo.atlassian.net/wiki/e34", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "total_linked_count": 1
+      }
+    },
+    {
+      "expected_verdict": "NO-GO",
+      "bundle": {
+        "release_key": "LBL-NG-05",
+        "release_summary": "Failing Confluence AI eval page (78%)",
+        "release_url": "https://demo.atlassian.net/browse/LBL-NG-05",
+        "project_key": "LBL",
+        "invoking_user": "lead-1",
+        "linked_issues": [{"key": "LBL-35", "summary": "Done", "status": "Done", "priority": "Medium", "url": "https://demo.atlassian.net/browse/LBL-35"}],
+        "runbook": {"page_id": "rb-35", "title": "RB 35", "url": "https://demo.atlassian.net/wiki/35", "updated_at": "2026-12-08T00:00:00+00:00"},
+        "deployment": {"external_id": "d-35", "display_name": "Staging 35", "state": "successful", "url": "https://ci.example.com/35", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "ai_eval": {"external_id": "e-35", "title": "Eval 35", "pass_rate": 78.0, "safety_pass_rate": 100.0, "source_type": "confluence_page", "url": "https://demo.atlassian.net/wiki/e35", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "total_linked_count": 1
+      }
+    },
+    {
+      "expected_verdict": "NO-GO",
+      "bundle": {
+        "release_key": "LBL-NG-06",
+        "release_summary": "Failing safety pass rate (80% < 100%)",
+        "release_url": "https://demo.atlassian.net/browse/LBL-NG-06",
+        "project_key": "LBL",
+        "invoking_user": "lead-1",
+        "linked_issues": [{"key": "LBL-36", "summary": "Done", "status": "Done", "priority": "Medium", "url": "https://demo.atlassian.net/browse/LBL-36"}],
+        "runbook": {"page_id": "rb-36", "title": "RB 36", "url": "https://demo.atlassian.net/wiki/36", "updated_at": "2026-12-08T00:00:00+00:00"},
+        "deployment": {"external_id": "d-36", "display_name": "Staging 36", "state": "successful", "url": "https://ci.example.com/36", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "ai_eval": {"external_id": "e-36", "title": "Eval 36", "pass_rate": 96.0, "safety_pass_rate": 80.0, "source_type": "confluence_page", "url": "https://demo.atlassian.net/wiki/e36", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "total_linked_count": 1
+      }
+    },
+    {
+      "expected_verdict": "NO-GO",
+      "bundle": {
+        "release_key": "LBL-NG-07",
+        "release_summary": "Highest priority blocker without runbook",
+        "release_url": "https://demo.atlassian.net/browse/LBL-NG-07",
+        "project_key": "LBL",
+        "invoking_user": "lead-1",
+        "linked_issues": [{"key": "LBL-37", "summary": "Data loss migration bug", "status": "Open", "priority": "Highest", "url": "https://demo.atlassian.net/browse/LBL-37"}],
+        "runbook": null,
+        "deployment": null,
+        "ai_eval": null,
+        "total_linked_count": 1
+      }
+    },
+    {
+      "expected_verdict": "NO-GO",
+      "bundle": {
+        "release_key": "LBL-NG-08",
+        "release_summary": "6 blockers capped at 5 reasons cleanly",
+        "release_url": "https://demo.atlassian.net/browse/LBL-NG-08",
+        "project_key": "LBL",
+        "invoking_user": "lead-1",
+        "linked_issues": [
+          {"key": "LBL-38A", "summary": "Blocker A", "status": "Open", "priority": "P0", "url": "https://demo.atlassian.net/browse/LBL-38A"},
+          {"key": "LBL-38B", "summary": "Blocker B", "status": "Open", "priority": "P0", "url": "https://demo.atlassian.net/browse/LBL-38B"},
+          {"key": "LBL-38C", "summary": "Blocker C", "status": "Open", "priority": "P0", "url": "https://demo.atlassian.net/browse/LBL-38C"},
+          {"key": "LBL-38D", "summary": "Blocker D", "status": "Open", "priority": "P0", "url": "https://demo.atlassian.net/browse/LBL-38D"},
+          {"key": "LBL-38E", "summary": "Blocker E", "status": "Open", "priority": "P0", "url": "https://demo.atlassian.net/browse/LBL-38E"}
+        ],
+        "deployment": {"external_id": "d-38", "display_name": "Staging 38", "state": "failed", "url": "https://ci.example.com/38", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "ai_eval": {"external_id": "e-38", "title": "Eval 38", "pass_rate": 60.0, "safety_pass_rate": 90.0, "source_type": "graph_connector", "url": "https://evals.example.com/38", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "total_linked_count": 5
+      }
+    },
+    {
+      "expected_verdict": "INSUFFICIENT EVIDENCE",
+      "bundle": {
+        "release_key": "LBL-INS-01",
+        "release_summary": "No linked issues, no runbook, no deploy, no eval",
+        "release_url": "https://demo.atlassian.net/browse/LBL-INS-01",
+        "project_key": "LBL",
+        "invoking_user": "lead-1",
+        "linked_issues": [],
+        "runbook": null,
+        "deployment": null,
+        "ai_eval": null,
+        "total_linked_count": 0
+      }
+    },
+    {
+      "expected_verdict": "INSUFFICIENT EVIDENCE",
+      "bundle": {
+        "release_key": "LBL-INS-02",
+        "release_summary": "Linked issues all done, deploy green, but missing AI eval data",
+        "release_url": "https://demo.atlassian.net/browse/LBL-INS-02",
+        "project_key": "LBL",
+        "invoking_user": "lead-1",
+        "linked_issues": [{"key": "LBL-42", "summary": "Done", "status": "Done", "priority": "Medium", "url": "https://demo.atlassian.net/browse/LBL-42"}],
+        "runbook": {"page_id": "rb-42", "title": "RB 42", "url": "https://demo.atlassian.net/wiki/42", "updated_at": "2026-12-08T00:00:00+00:00"},
+        "deployment": {"external_id": "d-42", "display_name": "Staging 42", "state": "successful", "url": "https://ci.example.com/42", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "ai_eval": null,
+        "total_linked_count": 1
+      }
+    },
+    {
+      "expected_verdict": "INSUFFICIENT EVIDENCE",
+      "bundle": {
+        "release_key": "LBL-INS-03",
+        "release_summary": "Eval exists but both runbook and staging deploy are missing",
+        "release_url": "https://demo.atlassian.net/browse/LBL-INS-03",
+        "project_key": "LBL",
+        "invoking_user": "lead-1",
+        "linked_issues": [{"key": "LBL-43", "summary": "Done", "status": "Done", "priority": "Medium", "url": "https://demo.atlassian.net/browse/LBL-43"}],
+        "runbook": null,
+        "deployment": null,
+        "ai_eval": {"external_id": "e-43", "title": "Eval 43", "pass_rate": 95.0, "safety_pass_rate": 100.0, "source_type": "confluence_page", "url": "https://demo.atlassian.net/wiki/e43", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "total_linked_count": 1
+      }
+    },
+    {
+      "expected_verdict": "INSUFFICIENT EVIDENCE",
+      "bundle": {
+        "release_key": "LBL-INS-04",
+        "release_summary": "Zero linked issues and missing deployment even with runbook",
+        "release_url": "https://demo.atlassian.net/browse/LBL-INS-04",
+        "project_key": "LBL",
+        "invoking_user": "lead-1",
+        "linked_issues": [],
+        "runbook": {"page_id": "rb-44", "title": "RB 44", "url": "https://demo.atlassian.net/wiki/44", "updated_at": "2026-12-08T00:00:00+00:00"},
+        "deployment": null,
+        "ai_eval": {"external_id": "e-44", "title": "Eval 44", "pass_rate": 95.0, "safety_pass_rate": 100.0, "source_type": "confluence_page", "url": "https://demo.atlassian.net/wiki/e44", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "total_linked_count": 0
+      }
+    },
+    {
+      "expected_verdict": "INSUFFICIENT EVIDENCE",
+      "bundle": {
+        "release_key": "LBL-INS-05",
+        "release_summary": "Partial Teamwork Graph outage blocked deploy and eval reads",
+        "release_url": "https://demo.atlassian.net/browse/LBL-INS-05",
+        "project_key": "LBL",
+        "invoking_user": "lead-1",
+        "linked_issues": [{"key": "LBL-45", "summary": "Done", "status": "Done", "priority": "Medium", "url": "https://demo.atlassian.net/browse/LBL-45"}],
+        "runbook": {"page_id": "rb-45", "title": "RB 45", "url": "https://demo.atlassian.net/wiki/45", "updated_at": "2026-12-08T00:00:00+00:00"},
+        "deployment": null,
+        "ai_eval": null,
+        "partial_graph_error": "Teamwork Graph timeout",
+        "total_linked_count": 1
+      }
+    },
+    {
+      "expected_verdict": "INSUFFICIENT EVIDENCE",
+      "bundle": {
+        "release_key": "LBL-INS-06",
+        "release_summary": "No eval and no runbook despite deployment green",
+        "release_url": "https://demo.atlassian.net/browse/LBL-INS-06",
+        "project_key": "LBL",
+        "invoking_user": "lead-1",
+        "linked_issues": [{"key": "LBL-46", "summary": "Done", "status": "Done", "priority": "Low", "url": "https://demo.atlassian.net/browse/LBL-46"}],
+        "runbook": null,
+        "deployment": {"external_id": "d-46", "display_name": "Staging 46", "state": "successful", "url": "https://ci.example.com/46", "updated_at": "2026-12-09T00:00:00+00:00"},
+        "ai_eval": null,
+        "total_linked_count": 1
+      }
+    }
+  ]
+}
