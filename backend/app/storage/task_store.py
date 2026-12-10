@@ -175,15 +175,21 @@ class TaskStore:
             )
             return int(cur.rowcount)
 
-    def get_last_release_state(self, release_key: str) -> dict[str, Any] | None:
+    @staticmethod
+    def _scoped_release_key(release_key: str, site_key: str = "default") -> str:
+        clean_site = (site_key or "default").strip() or "default"
+        return release_key if clean_site == "default" else f"{clean_site}:{release_key}"
+
+    def get_last_release_state(self, release_key: str, site_key: str = "default") -> dict[str, Any] | None:
+        scoped_key = self._scoped_release_key(release_key, site_key)
         with self._lock:
             row = self._conn.execute(
-                "SELECT * FROM release_history WHERE release_key = ?", (release_key,)
+                "SELECT * FROM release_history WHERE release_key = ?", (scoped_key,)
             ).fetchone()
         if not row:
             return None
         return {
-            "release_key": row["release_key"],
+            "release_key": release_key,
             "last_verdict": row["last_verdict"],
             "open_blockers": json.loads(row["open_blockers_json"]),
             "updated_at": row["updated_at"],
@@ -194,7 +200,9 @@ class TaskStore:
         release_key: str,
         verdict: str,
         open_blockers: list[str],
+        site_key: str = "default",
     ) -> None:
+        scoped_key = self._scoped_release_key(release_key, site_key)
         now = datetime.now(timezone.utc).isoformat()
         with self._lock, self._conn:
             self._conn.execute(
@@ -206,14 +214,15 @@ class TaskStore:
                     open_blockers_json = excluded.open_blockers_json,
                     updated_at = excluded.updated_at
                 """,
-                (release_key, verdict, json.dumps(open_blockers), now),
+                (scoped_key, verdict, json.dumps(open_blockers), now),
             )
 
-    def get_follow_up(self, release_key: str, blocker_id: str) -> dict[str, str] | None:
+    def get_follow_up(self, release_key: str, blocker_id: str, site_key: str = "default") -> dict[str, str] | None:
+        scoped_key = self._scoped_release_key(release_key, site_key)
         with self._lock:
             row = self._conn.execute(
                 "SELECT * FROM follow_up_tasks WHERE release_key = ? AND blocker_id = ?",
-                (release_key, blocker_id),
+                (scoped_key, blocker_id),
             ).fetchone()
         if not row:
             return None
@@ -230,7 +239,9 @@ class TaskStore:
         created_issue_key: str,
         created_issue_url: str,
         owner: str,
+        site_key: str = "default",
     ) -> None:
+        scoped_key = self._scoped_release_key(release_key, site_key)
         now = datetime.now(timezone.utc).isoformat()
         with self._lock, self._conn:
             self._conn.execute(
@@ -239,7 +250,7 @@ class TaskStore:
                     release_key, blocker_id, created_issue_key, created_issue_url, owner, created_at
                 ) VALUES (?, ?, ?, ?, ?, ?)
                 """,
-                (release_key, blocker_id, created_issue_key, created_issue_url, owner, now),
+                (scoped_key, blocker_id, created_issue_key, created_issue_url, owner, now),
             )
 
     def get_today_spend(self) -> float:
