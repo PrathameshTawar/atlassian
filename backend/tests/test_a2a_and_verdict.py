@@ -104,7 +104,8 @@ async def test_task_persists_across_app_restart(app_factory, tmp_path, rsa_keypa
                 "params": {"message": {"parts": [{"text": "Check REL-102"}]}},
             },
         )
-        task_id = r1.json()["result"]["id"]
+        task_id = r1.json()["result"]["task"]["id"]
+        assert r1.json()["result"]["task"]["status"]["message"]["role"] == "ROLE_AGENT"
 
     app2 = app_factory(sqlite_db_path=db_path)
     async with make_async_client(app2) as c2:
