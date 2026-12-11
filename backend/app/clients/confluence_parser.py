@@ -9,12 +9,14 @@ from app.security.sanitizer import sanitize_untrusted_text
 
 NUMBER_RE = re.compile(r"(-?\d+(?:\.\d+)?)")
 JIRA_KEY_RE = re.compile(r"\b([A-Z][A-Z0-9_]+-\d+)\b")
+HTML_COMMENT_STRIP_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 
 
 def extract_jira_keys_from_confluence_storage(storage_html: str) -> list[str]:
-    """Extract deduplicated Jira issue keys referenced anywhere in Confluence storage HTML/XHTML."""
+    """Extract deduplicated Jira issue keys referenced in visible Confluence storage HTML/XHTML."""
+    visible_html = HTML_COMMENT_STRIP_RE.sub(" ", storage_html)
     seen: list[str] = []
-    for match in JIRA_KEY_RE.finditer(storage_html):
+    for match in JIRA_KEY_RE.finditer(visible_html):
         key = match.group(1)
         if key not in seen:
             seen.append(key)
@@ -90,8 +92,12 @@ def parse_confluence_eval_table(
     from_teamwork_graph: bool = False,
 ) -> AIEvalEvidence | None:
     """Deterministically parse a Confluence storage-format table (metric, value, threshold, date)."""
+    title_san = sanitize_untrusted_text(title, max_chars=160)
+    full_page_san = sanitize_untrusted_text(storage_html, max_chars=8000)
+    injection_detected = title_san.injection_detected or full_page_san.injection_detected
+
     parser = _TableHTMLParser()
-    parser.feed(storage_html)
+    parser.feed(HTML_COMMENT_STRIP_RE.sub(" ", storage_html))
 
     parsed_rows: list[EvalMetricRow] = []
     latest_date: datetime | None = None
@@ -111,7 +117,9 @@ def parse_confluence_eval_table(
         for row in table[1:]:
             if max(idx_metric, idx_val, idx_thresh) >= len(row):
                 continue
-            metric_name = sanitize_untrusted_text(row[idx_metric], max_chars=80).text
+            metric_san = sanitize_untrusted_text(row[idx_metric], max_chars=80)
+            injection_detected = injection_detected or metric_san.injection_detected
+            metric_name = metric_san.text
             raw_val_str = row[idx_val]
             raw_thresh_str = row[idx_thresh]
             val = _parse_float(raw_val_str)
@@ -165,7 +173,7 @@ def parse_confluence_eval_table(
 
     return AIEvalEvidence(
         external_id=f"confluence-eval-{page_id}",
-        title=sanitize_untrusted_text(title, max_chars=160).text,
+        title=title_san.text,
         pass_rate=pass_rate,
         safety_pass_rate=safety_pass_rate,
         metrics=parsed_rows,
@@ -174,4 +182,5 @@ def parse_confluence_eval_table(
         url=url,
         updated_at=latest_date or updated_at,
         from_teamwork_graph=from_teamwork_graph,
+        injection_detected=injection_detected,
     )
