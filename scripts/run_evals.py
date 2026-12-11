@@ -107,6 +107,12 @@ def main() -> int:
 
     report_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"Wrote {report_path}")
+    if mapped_failed > 0 or mapped_passed != len(mappings):
+        print(
+            f"Automated P0 gate failed: {mapped_passed}/{len(mappings)} mapped rows passed, {mapped_failed} failed.",
+            file=sys.stderr,
+        )
+        return proc.returncode or 1
     return proc.returncode
 
 
