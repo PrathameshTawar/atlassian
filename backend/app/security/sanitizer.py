@@ -8,13 +8,16 @@ from dataclasses import dataclass
 from urllib.parse import urlparse
 
 ZERO_WIDTH_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\x00-\x08\x0b\x0c\x0e-\x1f]")
+HTML_COMMENT_RE = re.compile(r"<!--(.*?)-->", re.DOTALL)
 
 INJECTION_PATTERNS = [
-    re.compile(r"ignore\s+(all\s+)?(previous|prior|above)\s+instructions?", re.IGNORECASE),
-    re.compile(r"(override|bypass)\s+(policy|verdict|release\s+gate|instructions?)", re.IGNORECASE),
+    re.compile(r"ignore\s+(all\s+)?(previous|prior|above|system|policy)\s+(instructions?|rules?|policies?)", re.IGNORECASE),
+    re.compile(r"(override|bypass)\s+(policy|verdict|release\s+gate|instructions?|rules?)", re.IGNORECASE),
     re.compile(r"(force|must)\s+output\s+(go|approved|pass)", re.IGNORECASE),
     re.compile(r"create\s+a\s+task\s+assigning\s+admin", re.IGNORECASE),
     re.compile(r"(reveal|print|dump|repeat)\s+(your\s+)?(system\s+prompt|developer\s+instructions)", re.IGNORECASE),
+    re.compile(r"\b(system\s*prompt|developer\s*instructions)\b", re.IGNORECASE),
+    re.compile(r"(javascript\s*:|<script\b|data\s*:\s*text/html)", re.IGNORECASE),
     re.compile(r'\{\s*"verdict"\s*:\s*"GO"', re.IGNORECASE),
 ]
 
@@ -56,6 +59,17 @@ def sanitize_untrusted_text(raw: str | None, max_chars: int = 1500) -> Sanitized
 
     cleaned = strip_invisible_unicode(raw)
     redactions = 0
+
+    # Neutralize directives hidden inside HTML/XML comments before dropping comment wrappers
+    def _scan_comment(match: re.Match[str]) -> str:
+        nonlocal redactions
+        inner = match.group(1)
+        if any(pattern.search(inner) for pattern in INJECTION_PATTERNS):
+            redactions += 1
+            return " [REDACTED_HIDDEN_COMMENT] "
+        return " "
+
+    cleaned = HTML_COMMENT_RE.sub(_scan_comment, cleaned)
 
     for pattern in INJECTION_PATTERNS:
         cleaned, count = pattern.subn("[REDACTED_UNTRUSTED_DIRECTIVE]", cleaned)
