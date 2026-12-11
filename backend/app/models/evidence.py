@@ -37,6 +37,7 @@ class JiraIssueEvidence(BaseModel):
     updated_at: datetime | None = None
     linked_keys: list[str] = Field(default_factory=list)
     from_teamwork_graph: bool = False
+    injection_detected: bool = False
     allowed_users: list[str] | None = None
     restricted_project: bool = False
 
@@ -58,6 +59,7 @@ class ConfluenceRunbookEvidence(BaseModel):
     archived: bool = False
     excerpt: str = ""
     from_teamwork_graph: bool = False
+    injection_detected: bool = False
     allowed_users: list[str] | None = None
 
     def model_post_init(self, __context: object) -> None:
@@ -97,6 +99,7 @@ class AIEvalEvidence(BaseModel):
     retrieved_at: datetime = Field(default_factory=_utcnow)
     updated_at: datetime
     from_teamwork_graph: bool = False
+    injection_detected: bool = False
     allowed_users: list[str] | None = None
 
     def model_post_init(self, __context: object) -> None:
