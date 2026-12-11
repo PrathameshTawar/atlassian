@@ -339,16 +339,22 @@ class FixtureAtlassianProvider(AtlassianProvider):
                             from_teamwork_graph=bool(raw_eval.get("from_teamwork_graph", False)),
                         )
                         ai_eval = parsed_eval
+                        if ai_eval is not None and ai_eval.injection_detected:
+                            injection_detected = True
                     if ai_eval is None:
+                        title_san = sanitize_untrusted_text(raw_eval["title"], max_chars=160)
+                        if title_san.injection_detected:
+                            injection_detected = True
                         ai_eval = AIEvalEvidence(
                             external_id=str(raw_eval["external_id"]),
-                            title=sanitize_untrusted_text(raw_eval["title"], max_chars=160).text,
+                            title=title_san.text,
                             pass_rate=float(raw_eval["pass_rate"]),
                             safety_pass_rate=float(raw_eval.get("safety_pass_rate", 100.0)),
                             source_type=source_type,
                             url=eval_url,
                             updated_at=datetime.fromisoformat(raw_eval["updated_at"]),
                             from_teamwork_graph=bool(raw_eval.get("from_teamwork_graph", True)),
+                            injection_detected=title_san.injection_detected,
                         )
                 else:
                     omitted_restricted += 1
@@ -534,7 +540,7 @@ class LiveAtlassianProvider(AtlassianProvider):
     @retry(
         retry=retry_if_exception_type(TransientUpstreamError),
         stop=stop_after_attempt(3),
-        wait=wait_exponential(multiplier=0.5, min=0.5, max=4),
+        wait=wait_exponential(multiplier=0.05, min=0.02, max=0.5),
         reraise=True,
     )
     async def _request_with_retry(
@@ -546,7 +552,10 @@ class LiveAtlassianProvider(AtlassianProvider):
         json_body: dict[str, Any] | None = None,
         params: dict[str, Any] | None = None,
     ) -> httpx.Response:
-        resp = await client.request(method, url, headers=headers, json=json_body, params=params)
+        try:
+            resp = await client.request(method, url, headers=headers, json=json_body, params=params)
+        except (httpx.TimeoutException, httpx.TransportError) as exc:
+            raise TransientUpstreamError(f"Upstream transport failure: {exc.__class__.__name__}") from exc
         if resp.status_code == 429 or resp.status_code >= 500:
             raise TransientUpstreamError(f"Upstream returned HTTP {resp.status_code}")
         return resp
@@ -565,9 +574,15 @@ class LiveAtlassianProvider(AtlassianProvider):
         )
 
         async with self._client() as client:
-            issue_resp = await self._request_with_retry(
-                client, "GET", f"{jira_base}/issue/{issue_key}", headers
-            )
+            try:
+                issue_resp = await self._request_with_retry(
+                    client, "GET", f"{jira_base}/issue/{issue_key}", headers
+                )
+            except (TransientUpstreamError, httpx.HTTPError) as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Atlassian Jira API temporarily unavailable after retries.",
+                ) from exc
             if issue_resp.status_code in (401, 403, 404):
                 raise HTTPException(
                     status_code=status.HTTP_404_NOT_FOUND,
@@ -607,31 +622,43 @@ class LiveAtlassianProvider(AtlassianProvider):
                 if target:
                     _append_issue_item(target)
 
+            partial_graph_error: str | None = None
+
             # Also fetch Epic child issues via user-scoped JQL
-            children_resp = await self._request_with_retry(
-                client,
-                "GET",
-                f"{jira_base}/search/jql",
-                headers,
-                params={
-                    "jql": f'parent = "{resolved_key}"',
-                    "maxResults": self._settings.max_issues_in_context,
-                    "fields": "summary,issuetype,priority,status,created,updated",
-                },
-            )
-            if children_resp.status_code == 200:
-                for child in children_resp.json().get("issues", []):
-                    _append_issue_item(child)
+            try:
+                children_resp = await self._request_with_retry(
+                    client,
+                    "GET",
+                    f"{jira_base}/search/jql",
+                    headers,
+                    params={
+                        "jql": f'parent = "{resolved_key}"',
+                        "maxResults": self._settings.max_issues_in_context,
+                        "fields": "summary,issuetype,priority,status,created,updated",
+                    },
+                )
+                if children_resp.status_code == 200:
+                    for child in children_resp.json().get("issues", []):
+                        _append_issue_item(child)
+            except (TransientUpstreamError, httpx.HTTPError) as exc:
+                logger.warning("Jira JQL children lookup degraded for %s: %s", resolved_key, exc)
+                partial_graph_error = "Jira child-issue lookup unavailable after retries."
 
             # Fetch Jira Remote Links -> Confluence Eval Table & Runbook pages (as invoking user)
             pages_checked = 0
             ai_eval: AIEvalEvidence | None = None
             runbook: ConfluenceRunbookEvidence | None = None
             two_hop_candidate_keys: list[str] = []
-            remotelink_resp = await self._request_with_retry(
-                client, "GET", f"{jira_base}/issue/{resolved_key}/remotelink", headers
-            )
-            if remotelink_resp.status_code == 200:
+            try:
+                remotelink_resp = await self._request_with_retry(
+                    client, "GET", f"{jira_base}/issue/{resolved_key}/remotelink", headers
+                )
+            except (TransientUpstreamError, httpx.HTTPError) as exc:
+                logger.warning("Jira remotelink lookup degraded for %s: %s", resolved_key, exc)
+                remotelink_resp = None
+                partial_graph_error = partial_graph_error or "Jira remote link lookup unavailable after retries."
+
+            if remotelink_resp is not None and remotelink_resp.status_code == 200:
                 for rlink in remotelink_resp.json():
                     obj = rlink.get("object", {})
                     raw_url = str(obj.get("url", ""))
@@ -639,13 +666,18 @@ class LiveAtlassianProvider(AtlassianProvider):
                     if not match:
                         continue
                     page_id = match.group(1)
-                    page_resp = await self._request_with_retry(
-                        client,
-                        "GET",
-                        f"{confluence_base}/pages/{page_id}",
-                        headers,
-                        params={"body-format": "storage"},
-                    )
+                    try:
+                        page_resp = await self._request_with_retry(
+                            client,
+                            "GET",
+                            f"{confluence_base}/pages/{page_id}",
+                            headers,
+                            params={"body-format": "storage"},
+                        )
+                    except (TransientUpstreamError, httpx.HTTPError) as exc:
+                        logger.warning("Confluence page %s fetch degraded for %s: %s", page_id, resolved_key, exc)
+                        partial_graph_error = partial_graph_error or "Confluence page read unavailable after retries."
+                        continue
                     if page_resp.status_code in (401, 403):
                         omitted_restricted_count += 1
                         continue
@@ -681,6 +713,8 @@ class LiveAtlassianProvider(AtlassianProvider):
                         updated_at=updated_dt,
                         from_teamwork_graph=False,
                     )
+                    if parsed_eval and parsed_eval.injection_detected:
+                        injection_detected = True
                     if parsed_eval and ai_eval is None:
                         ai_eval = parsed_eval
                     elif runbook is None:
@@ -692,10 +726,10 @@ class LiveAtlassianProvider(AtlassianProvider):
                             updated_at=updated_dt,
                             archived=str(pdata.get("status", "")).lower() == "archived",
                             excerpt=excerpt_san.text,
+                            injection_detected=ptitle_san.injection_detected or excerpt_san.injection_detected,
                         )
 
             # Query Teamwork Graph curated endpoints as invoking user (deployments)
-            partial_graph_error: str | None = None
             graph_relationships_checked = 0
             deployment: DeploymentEvidence | None = None
             try:
@@ -775,13 +809,18 @@ class LiveAtlassianProvider(AtlassianProvider):
             for cand_key in two_hop_candidate_keys[:10]:
                 if cand_key in seen_keys:
                     continue
-                cand_resp = await self._request_with_retry(
-                    client,
-                    "GET",
-                    f"{jira_base}/issue/{cand_key}",
-                    headers,
-                    params={"fields": "summary,issuetype,priority,status,created,updated"},
-                )
+                try:
+                    cand_resp = await self._request_with_retry(
+                        client,
+                        "GET",
+                        f"{jira_base}/issue/{cand_key}",
+                        headers,
+                        params={"fields": "summary,issuetype,priority,status,created,updated"},
+                    )
+                except (TransientUpstreamError, httpx.HTTPError) as exc:
+                    logger.warning("Two-hop Jira incident lookup degraded for %s: %s", cand_key, exc)
+                    partial_graph_error = partial_graph_error or "Two-hop graph lookup unavailable after retries."
+                    continue
                 if cand_resp.status_code in (401, 403):
                     omitted_restricted_count += 1
                     continue
@@ -842,13 +881,19 @@ class LiveAtlassianProvider(AtlassianProvider):
             fit_ctx.api_base_url, fit_ctx.cloud_id or ""
         )
         async with self._client() as client:
-            resp = await self._request_with_retry(
-                client,
-                "POST",
-                f"{jira_base}/issue/{issue_key}/comment",
-                headers,
-                {"body": adf_doc},
-            )
+            try:
+                resp = await self._request_with_retry(
+                    client,
+                    "POST",
+                    f"{jira_base}/issue/{issue_key}/comment",
+                    headers,
+                    {"body": adf_doc},
+                )
+            except (TransientUpstreamError, httpx.HTTPError) as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Atlassian Jira comment API unavailable after retries.",
+                ) from exc
             if resp.status_code in (401, 403):
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
@@ -880,9 +925,15 @@ class LiveAtlassianProvider(AtlassianProvider):
             payload["fields"]["assignee"] = {"accountId": action.owner_account_id}
 
         async with self._client() as client:
-            resp = await self._request_with_retry(
-                client, "POST", f"{jira_base}/issue", headers, payload
-            )
+            try:
+                resp = await self._request_with_retry(
+                    client, "POST", f"{jira_base}/issue", headers, payload
+                )
+            except (TransientUpstreamError, httpx.HTTPError) as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Atlassian Jira issue creation API unavailable after retries.",
+                ) from exc
             if resp.status_code in (401, 403):
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
