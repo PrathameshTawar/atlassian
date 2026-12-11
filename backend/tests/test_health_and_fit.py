@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import json
+
 import httpx
 import jwt
 import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
 
 from app.config import Settings
-from tests.conftest import sign_fit_token
+from tests.conftest import make_async_client, sign_fit_token
 
 
 async def test_health_endpoint_ok(client: httpx.AsyncClient) -> None:
@@ -112,3 +115,47 @@ def test_production_startup_validates_required_env() -> None:
     )
     with pytest.raises(ValueError, match="GEMINI_API_KEY"):
         bad_gemini.validate_startup()
+
+
+async def test_jwks_key_rotation_and_jwks_upstream_outage(app_factory, rsa_keypair) -> None:
+    _, initial_jwks = rsa_keypair
+    rotated_priv = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    rotated_jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(rotated_priv.public_key()))
+    rotated_jwk["kid"] = "rotated-key-2"
+    rotated_jwk["use"] = "sig"
+    rotated_jwk["alg"] = "RS256"
+
+    state = {"jwks": initial_jwks, "fail": False}
+
+    async def _dynamic_jwks() -> dict:
+        if state["fail"]:
+            raise RuntimeError("JWKS CDN unreachable")
+        return state["jwks"]
+
+    app = app_factory()
+    app.state.verifier._jwks_fetcher = _dynamic_jwks
+
+    rotated_token = sign_fit_token(rotated_priv, kid="rotated-key-2")
+
+    # Warm initial JWKS, then publish rotated key -> unknown kid triggers force_refresh=True and succeeds
+    async with make_async_client(app) as c:
+        await app.state.verifier._get_jwks(force_refresh=True)
+        state["jwks"] = {"keys": [initial_jwks["keys"][0], rotated_jwk]}
+
+        ok_resp = await c.post(
+            "/api/v1/evaluate",
+            headers={"Authorization": f"Bearer {rotated_token}"},
+            json={"issue_key": "REL-102"},
+        )
+        assert ok_resp.status_code == 200
+        assert ok_resp.json()["verdict"] == "GO"
+
+        # Simulated JWKS outage on next key lookup fails cleanly with 503
+        state["fail"] = True
+        missing_kid_token = sign_fit_token(rotated_priv, kid="unseen-kid-3")
+        down_resp = await c.post(
+            "/api/v1/evaluate",
+            headers={"Authorization": f"Bearer {missing_kid_token}"},
+            json={"issue_key": "REL-102"},
+        )
+        assert down_resp.status_code == 503
