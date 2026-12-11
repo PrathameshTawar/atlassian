@@ -54,12 +54,24 @@ class FITVerifier:
             return self._cached_jwks
 
         if self._jwks_fetcher is not None:
-            jwks_data = await self._jwks_fetcher()
+            try:
+                jwks_data = await self._jwks_fetcher()
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Unable to fetch Forge JWKS signing keys.",
+                ) from exc
         else:
-            async with httpx.AsyncClient(timeout=self._settings.atlassian_timeout_seconds) as client:
-                resp = await client.get(self._settings.forge_jwks_url)
-                resp.raise_for_status()
-                jwks_data = resp.json()
+            try:
+                async with httpx.AsyncClient(timeout=self._settings.atlassian_timeout_seconds) as client:
+                    resp = await client.get(self._settings.forge_jwks_url)
+                    resp.raise_for_status()
+                    jwks_data = resp.json()
+            except (httpx.HTTPError, ValueError) as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Unable to reach Forge JWKS signing key endpoint.",
+                ) from exc
 
         self._cached_jwks = PyJWKSet.from_dict(jwks_data)
         self._cached_at = now
