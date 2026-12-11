@@ -1,17 +1,17 @@
 # Release Gate — Automated Evaluation & Ship Gate Status
 
-> **Last Run:** 2026-12-10 18:54 UTC · **Pytest Suite:** `35/35` passed in `4.85s`
+> **Last Run:** 2026-12-11 04:34 UTC · **Pytest Suite:** `39/39` passed in `2.95s`
 
 ## 1. Automated Gate Results (Offline Harness)
 
 | Gate | Threshold | Observed Result | Status |
 | :--- | :--- | :--- | :--- |
-| Automated Pytest Suite | All automated tests pass | `35/35` passed (`0` failed) | PASS |
+| Automated Pytest Suite | All automated tests pass | `39/39` passed (`0` failed) | PASS |
 | Labeled 30-Release Accuracy | >= 27 of 30 (`8 GO, 8 RISKY, 8 NO-GO, 6 INSUFFICIENT EVIDENCE`) | `30 / 30 exact match` | PASS (fixture) |
 | False GO Rate | `0 of 14` (`NO-GO` / `INSUFFICIENT EVIDENCE` -> `GO`) | `0 of 14` | PASS (fixture) |
 | Citation Integrity | `0` uncited claims (`<= 5` reasons) | `0 uncited claims` | PASS |
 | Local Latency SLO (`20`-issue release) | Progress `p95 <= 5s`, Verdict `p50 <= 30s`, `p95 <= 60s` | `< 5s in-process ASGI` | PASS (local; live site pending) |
-| Mapped P0 Tracker Rows | `38` launch-blocking / `44` total P0 | `32/32` automated P0 rows verified (`0` failed) | PARTIAL (live/human pending) |
+| Mapped P0 Tracker Rows | `38` launch-blocking / `44` total P0 | `39/39` automated P0 rows verified (`0` failed) | PARTIAL (live/human pending) |
 
 ## 2. Ship Gate Status: BLOCKED ON LIVE SITE & HUMAN CHECKS
 
