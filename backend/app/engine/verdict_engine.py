@@ -329,28 +329,31 @@ class VerdictEngine:
             prev_state, policy.verdict, policy.active_finding_keys
         )
 
-        headline = (
+        raw_headline = (
             f"RELEASE GATE | {bundle.release_key} | WAIVED NO-GO (confidence: {policy.confidence})"
             if policy.waived_no_go
             else f"RELEASE GATE | {bundle.release_key} | {policy.verdict} (confidence: {policy.confidence})"
         )
+        headline = " ".join(raw_headline.split())
 
         counts = policy.checked_counts
         trust_note = (
-            f"Checked {counts['issues']} issue(s), {counts['pages']} page(s), "
-            f"{counts['graph_relationships']} graph relationship(s). "
-            f"Evidence may be incomplete if you lack access to some items. "
-            f"Only sanitized metadata left Atlassian."
+            f"What it read: Checked {counts['issues']} Jira issue(s), {counts['pages']} Confluence page(s), "
+            f"{counts['graph_relationships']} Teamwork Graph relationship(s) as your account.\n"
+            "What it never touched: Never transitioned Jira issues, triggered deploys, or bypassed user permissions.\n"
+            f"What leaves Atlassian: Sanitized findings & evidence IDs only (zero OAuth tokens; "
+            f"full payloads purge in {self._settings.data_retention_days} days)."
         )
         top_reason_snippet = (
-            "; ".join(r.cited_label for r in validated_reasons[:3])
+            "; ".join(" ".join(r.cited_label.split()) for r in validated_reasons[:3])
             if validated_reasons
             else "All checks clear"
         )
-        slack_copy_line = (
+        raw_slack = (
             f"Copy for Slack: {bundle.release_key}: {policy.verdict} (confidence: {policy.confidence}). "
             f"{top_reason_snippet}. Details: {bundle.release_url}"
         )
+        slack_copy_line = " ".join(raw_slack.split())
 
         audit_id = f"rg-{uuid.uuid4().hex[:10]}"
         evaluated_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
