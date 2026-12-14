@@ -972,3 +972,67 @@ async def test_day6_hosting_healthz_wal_and_graceful_shutdown_recovery(
     async with make_async_client(app) as c_down:
         assert (await c_down.get("/health")).status_code == 503
         assert (await c_down.get("/healthz")).status_code == 503
+
+
+async def test_day8_idempotent_demo_seed_reset(app_factory, rsa_keypair) -> None:
+    private_key, _ = rsa_keypair
+    fit = sign_fit_token(private_key, principal="release-mgr")
+    app = app_factory()
+
+    async with make_async_client(app) as c:
+        first_seed = await c.post(
+            "/api/v1/demo/seed",
+            headers={"Authorization": f"Bearer {fit}"},
+            json={"action": "seed"},
+        )
+        assert first_seed.status_code == 200
+        first_keys = first_seed.json()["releases"]
+        assert {"REL-101", "REL-102", "REL-103", "REL-203", "REL-204"}.issubset(set(first_keys))
+
+        # Evaluate REL-101 -> NO-GO, then resolve blocker + fix eval -> flips GO (2 posted comments)
+        r_nogo = await c.post(
+            "/api/v1/evaluate",
+            headers={"Authorization": f"Bearer {fit}"},
+            json={"issue_key": "REL-101"},
+        )
+        assert r_nogo.status_code == 200
+        assert r_nogo.json()["verdict"] == "NO-GO"
+
+        await c.post(
+            "/api/v1/demo/seed",
+            headers={"Authorization": f"Bearer {fit}"},
+            json={"action": "resolve_blocker", "release_key": "REL-101", "blocker_key": "PAY-412"},
+        )
+        await c.post(
+            "/api/v1/demo/seed",
+            headers={"Authorization": f"Bearer {fit}"},
+            json={"action": "update_eval", "release_key": "REL-101", "pass_rate": 96.0},
+        )
+        r_go = await c.post(
+            "/api/v1/evaluate",
+            headers={"Authorization": f"Bearer {fit}"},
+            json={"issue_key": "REL-101"},
+        )
+        assert r_go.status_code == 200
+        assert r_go.json()["verdict"] == "GO"
+        assert len(app.state.provider.get_posted_comments("REL-101")) == 2
+
+        # Re-seeding is idempotent: exact release keys returned, stale comments cleared, REL-101 restored to NO-GO
+        repeat_seed = await c.post(
+            "/api/v1/demo/seed",
+            headers={"Authorization": f"Bearer {fit}"},
+            json={"action": "seed"},
+        )
+        assert repeat_seed.status_code == 200
+        assert repeat_seed.json()["releases"] == first_keys
+        assert app.state.provider.get_posted_comments("REL-101") == []
+
+        r_reset = await c.post(
+            "/api/v1/evaluate",
+            headers={"Authorization": f"Bearer {fit}"},
+            json={"issue_key": "REL-101"},
+        )
+        assert r_reset.status_code == 200
+        assert r_reset.json()["verdict"] == "NO-GO"
+        assert len(app.state.provider.get_posted_comments("REL-101")) == 1
+
