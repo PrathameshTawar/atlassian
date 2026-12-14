@@ -10,36 +10,52 @@
 - **Hosted Remote Backend Health Check:** `<PENDING_HTTPS_URL>/health`
 - **Core Modules:** `rovo:agentConnector` (`release-gate-agent`), user-scoped Teamwork Graph / Confluence eval reads, `jira:projectPage` (`release-gate-demo-page`), and optional `graph:connector`.
 
-> **Rovo Enablement Note:** `rovo:agentConnector` requires Rovo / Jira Agent Assignment enabled on your Jira Cloud site. If `@ReleaseGate` does not appear in your Assignee picker on a test site, open the **Release Gate** project sidebar page and click **Run Direct Release Gate Check**—it calls the exact same FIT-authenticated remote backend (`/api/v1/evaluate`).
+> **Rovo Enablement Note:** `rovo:agentConnector` requires Rovo / Jira Agent Assignment enabled on your Jira Cloud site. Release Gate automatically checks assignable agents in your project (`checkRovoStatus`). If `@ReleaseGate` does not appear, an explicit warning appears on the **Release Gate** project page and **Run Direct Release Gate Check** runs the exact same FIT-authenticated remote pipeline (`/api/v1/evaluate`) and posts the verdict comment directly.
 
 ---
 
 ## 2. Three-Minute First Run ("Time to Magic")
 
-1. Install **Release Gate** from the link above on a clean Jira Cloud site.
-2. Open any Jira project's **Release Gate** sidebar page (`jira:projectPage`) and click **"Load Demo Release Scenario"** (idempotent—safe to click repeatedly).
-3. This creates/verifies the 4 core demo releases:
-   - **`Release 2.4` (`REL-204`) — `RISKY`**: 2 open High bugs + 16-day-old Confluence eval page + **historical incident `INC-77` (resolved 6 days ago) surfaced via Teamwork Graph** (`[found via Teamwork Graph]`).
-   - **`Release 2.5` (`REL-101` / `REL-205`) — `NO-GO`**: Open Blocker/P0 + failing eval (`72%`), showing **"What would change this verdict"**.
-   - **`Release 2.6` (`REL-103`) — `INSUFFICIENT EVIDENCE`**: Missing eval report — refuses to guess.
-   - **`Release 2.3` (`REL-203` / `REL-102`) — `GO`**: All 8 linked items `Done`, fresh passing Confluence eval table.
-4. Assign **`Release 2.4`** to **`@ReleaseGate`** (or run directly from the project page) and inspect the posted Evidence Brief card within 60 seconds.
+1. **Install:** Open the Forge install link above on a clean Jira Cloud site and authorize permissions.
+2. **Open Project Sidebar:** Open any Jira project (for example `KAN`, `SCRUM`, or `REL`) -> left sidebar **Release Gate**.
+3. **Load Demo Data (Idempotent):** Click **"Load Demo Release Scenario"**. It safely creates (or reuses on repeat clicks) the 4 demo release epics plus linked High/Blocker bugs and `INC-77` in your current project (`<PROJ>-*`):
+   - **Release 2.5 — Blocked (`NO-GO` immediately):** Pre-linked open Highest/Blocker bug. Works immediately with zero external Confluence setup.
+   - **Release 2.6 — Missing Eval (`INSUFFICIENT EVIDENCE` immediately):** Pre-linked child work item without an eval page — refuses to guess.
+   - **Release 2.4 — Risky + Graph Catch (`RISKY` with Confluence eval + `INC-77`):** 2 open High bugs + 16-day-old Confluence eval table + two-hop historical `INC-77` reference.
+   - **Release 2.3 — Clean (`GO` with Confluence eval):** Done child issue + fresh passing Confluence eval table.
+4. *(Optional full Confluence + two-hop `INC-77` setup on a site with Confluence active):*
+   ```powershell
+   $env:ATLASSIAN_EMAIL = "<your-email>"
+   $env:ATLASSIAN_API_TOKEN = "<your-api-token>"
+   python scripts/seed_atlassian_site.py --site https://<your-site>.atlassian.net --project <PROJ> --space <SPACE>
+   ```
+5. **Run Release Gate:** Assign the pre-filled Release 2.5 / 2.4 key to **`@ReleaseGate`** (or click **Run Direct Release Gate Check** in the Rovo-off fallback panel) and inspect the posted **Evidence Brief** comment within 60 seconds.
 
 ---
 
-## 3. Three Shareable Moments to Verify
+## 3. Shareable Moments to Verify
 
 | Moment | Scenario | Expected Verdict | What to Look For |
 | :--- | :--- | :--- | :--- |
-| **1. The Catch** | Assign `Release 2.4` (`REL-204`) | `RISKY (confidence: medium)` | Surfaces `INC-77` tagged `[found via Teamwork Graph]` even though the epic description never mentioned it. |
-| **2. The Receipt** | Inspect any verdict card | `<= 5` reasons + links | Every reason links to its Jira/Confluence/Graph source, ends with the 3-line trust note (`Checked X issues, Y pages, Z graph relationships...`), and includes a one-line `Copy for Slack:` summary. |
-| **3. The Flip** | Assign `REL-101` (`NO-GO`), resolve `PAY-412` + update eval, then re-assign | `NO-GO -> GO` | Comment includes an explicit **Change Note** (`NO-GO -> GO because PAY-412, eval-rel-101-nightly resolved`) without mutating Jira workflows. |
-| **4. Refuses to Guess** | Assign `REL-103` | `INSUFFICIENT EVIDENCE (confidence: low)` | Refuses to guess `GO` or `RISKY` when evaluation data is missing. |
+| **1. Blocked Hold** | Assign Release 2.5 (`NO-GO`) | `NO-GO (confidence: high)` | Flags the open Highest/Blocker bug with clickable Jira URL and **"What would change this verdict"**. |
+| **2. Refuses to Guess** | Assign Release 2.6 | `INSUFFICIENT EVIDENCE (confidence: low)` | Explicitly refuses to guess `GO` or `RISKY` when evaluation data is absent. |
+| **3. The Graph Catch** | Assign Release 2.4 (with Confluence eval seeded) | `RISKY (confidence: medium)` | Surfaces `INC-77` tagged **`[found via Teamwork Graph]`** via two-hop Confluence -> Incident traversal even though the epic never linked it directly. |
+| **4. The Flip** | Resolve the blocker on Release 2.5 + re-assign | `NO-GO -> GO` | Comment opens with an explicit **Change Note** (`NO-GO -> GO because <KEY> resolved`) without mutating Jira workflow states. |
 
 ---
 
-## 4. Security & Privacy Verification
+## 4. Clean-Site Verification Matrix (For Final Ship Sign-Off)
 
-- **Cryptographic FIT Verification:** Unsigned requests to `POST /a2a/json-rpc` return `401 Unauthorized`; tampered or wrong-audience tokens return `403 Forbidden`.
-- **User-Scoped Permissions (Zero Admin Bypass):** All Jira, Confluence, and Teamwork Graph reads execute via `x-forge-oauth-user`. Restricted items invisible to the invoking user are omitted before LLM narration, and the trust note explicitly discloses that evidence may be incomplete.
-- **Prompt Injection & Data Minimization:** Hidden Unicode, fake JSON verdicts, `javascript:` URLs, and private-IP SSRF links are neutralized. Full verdict payloads purge automatically after 7 days while preserving task state and evidence IDs.
+| Clean Test Site | Rovo Status | Idempotent Seed (x2) | Verdict Class Verified | Elapsed (First Run) |
+| :--- | :--- | :--- | :--- | :--- |
+| Dev Site 1 (`primary`) | `<PENDING>` | `<PENDING>` | `<PENDING>` | `<PENDING>` |
+| Clean Site 2 (`fresh cloud-dev`) | `<PENDING>` | `<PENDING>` | `<PENDING>` | `<PENDING>` |
+| Clean Site 3 (`Rovo-off fallback`) | `<PENDING>` | `<PENDING>` | `<PENDING>` | `<PENDING>` |
+
+---
+
+## 5. Security & Privacy Verification
+
+- **Cryptographic FIT Verification:** Unsigned requests to `POST /a2a/json-rpc` return `401 Unauthorized`; tampered, wrong-audience, wrong-issuer, or disallowed-algorithm tokens return `403 Forbidden`.
+- **User-Scoped Permissions (Zero Admin Bypass):** All Jira, Confluence, and Teamwork Graph reads execute via `x-forge-oauth-user` (`appUserToken`). Restricted issues/pages (`403`) invisible to the invoking user are omitted before LLM narration, and the trust note explicitly discloses incomplete access.
+- **Prompt Injection & Data Minimization:** HTML-comment-hidden directives (`<!-- ... -->`), hidden Unicode, fake JSON verdicts, `javascript:` URLs, and private-IP SSRF links are neutralized. Full verdict payloads purge automatically after 7 days while preserving task state and `evidence_id`s.
