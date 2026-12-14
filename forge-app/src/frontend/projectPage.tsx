@@ -15,6 +15,9 @@ interface DemoSeedSummary {
   createdIssues: Array<{ key: string; scenario: string; browseUrl: string; reused: boolean }>;
   graphIngested: boolean;
   graphMessage: string;
+  pinnedIssueKey: string;
+  pinnedIssueSummary: string;
+  pinnedIssueUrl: string;
   primaryIssueKey: string;
   primaryIssueUrl: string;
   rovoAvailable: boolean;
@@ -148,6 +151,13 @@ const App = () => {
       {result && (
         <SectionMessage appearance="success" title="Demo Release Scenarios Ready">
           <Stack space="space.100">
+            <Text>
+              Pinned Starter Issue:{' '}
+              <Link href={result.pinnedIssueUrl || result.primaryIssueUrl}>
+                {result.pinnedIssueKey || result.primaryIssueKey}
+              </Link>{' '}
+              — {result.pinnedIssueSummary || 'Try me: assign this to Release Gate'}
+            </Text>
             <Text>
               {result.rovoAvailable
                 ? `Start by assigning ${result.primaryIssueKey} to @ReleaseGate (or click Run Direct Release Gate Check above).`
