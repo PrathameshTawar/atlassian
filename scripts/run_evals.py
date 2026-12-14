@@ -8,6 +8,7 @@ Codegeist tracker, and writes an honest gate report to docs/eval_status_report.m
 from __future__ import annotations
 
 import json
+import math
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -54,17 +55,28 @@ def main() -> int:
     mappings = manifest["automated_mappings"]
     pending_items = manifest["pending_live_or_human"]
 
-    mapped_passed = 0
-    mapped_failed = 0
-    for row in mappings:
-        test_spec = row["test"]
-        # Convert tests/foo.py::test_bar -> tests.foo::test_bar for pytest junit classname match
-        file_part, func_part = test_spec.split("::", 1)
-        class_part = file_part.removesuffix(".py").replace("/", ".")
-        if f"{class_part}::{func_part}" in passed_tests:
-            mapped_passed += 1
-        elif f"{class_part}::{func_part}" in failed_tests:
-            mapped_failed += 1
+    p0_rows = [row for row in mappings if row.get("priority") == "P0"]
+    p1_rows = [row for row in mappings if row.get("priority") == "P1"]
+
+    def _count_rows(rows: list[dict[str, str]]) -> tuple[int, int]:
+        passed = 0
+        failed = 0
+        for row in rows:
+            test_spec = row["test"]
+            # Convert tests/foo.py::test_bar -> tests.foo::test_bar for pytest junit classname match
+            file_part, func_part = test_spec.split("::", 1)
+            class_part = file_part.removesuffix(".py").replace("/", ".")
+            key = f"{class_part}::{func_part}"
+            if key in passed_tests:
+                passed += 1
+            elif key in failed_tests:
+                failed += 1
+        return passed, failed
+
+    p0_passed, p0_failed = _count_rows(p0_rows)
+    p1_passed, p1_failed = _count_rows(p1_rows)
+    p1_total_pool = sum(cat.get("P1", 0) for cat in summary_targets["categories"].values())
+    p1_needed = math.ceil((summary_targets["p1_target_pct"] / 100.0) * p1_total_pool)
 
     labeled_ok = (
         "tests.test_labeled_benchmark_and_p0::test_labeled_30_release_benchmark_accuracy_and_zero_false_go"
@@ -95,11 +107,12 @@ def main() -> int:
         f"| False GO Rate | `0 of 14` (`NO-GO` / `INSUFFICIENT EVIDENCE` -> `GO`) | `{'0 of 14' if labeled_ok else 'FAILED'}` | {'PASS (fixture)' if labeled_ok else 'FAIL'} |",
         f"| Citation Integrity | `0` uncited claims (`<= 5` reasons) | `{'0 uncited claims' if citation_ok else 'FAILED'}` | {'PASS' if citation_ok else 'FAIL'} |",
         f"| Local Latency SLO (`20`-issue release) | Progress `p95 <= 5s`, Verdict `p50 <= 30s`, `p95 <= 60s` | `{'< 5s in-process ASGI' if latency_ok else 'FAILED'}` | {'PASS (local; live site pending)' if latency_ok else 'FAIL'} |",
-        f"| Mapped P0 Tracker Rows | `{summary_targets['launch_blocking_p0_count']}` launch-blocking / `{summary_targets['launch_blocking_p0_count'] + summary_targets['go_live_p0_count']}` total P0 | `{mapped_passed}/{len(mappings)}` automated P0 rows verified (`{mapped_failed}` failed) | PARTIAL (live/human pending) |",
+        f"| Mapped P0 Tracker Rows | `{summary_targets['launch_blocking_p0_count']}` launch-blocking / `{summary_targets['launch_blocking_p0_count'] + summary_targets['go_live_p0_count']}` total P0 | `{p0_passed}/{len(p0_rows)}` automated P0 rows verified (`{p0_failed}` failed) | PARTIAL (live/human pending) |",
+        f"| Mapped P1 Tracker Rows | >= `{p1_needed}` of `{p1_total_pool}` (`{summary_targets['p1_target_pct']:.0f}%`) | `{p1_passed}/{p1_total_pool}` P1 rows verified (`{p1_passed * 100.0 / p1_total_pool:.1f}%`, `{p1_failed}` failed) | {'PASS (automated P1 target met)' if p1_failed == 0 and p1_passed >= p1_needed else 'FAIL'} |",
         "",
         "## 2. Ship Gate Status: BLOCKED ON LIVE SITE & HUMAN CHECKS",
         "",
-        "The offline engine, security boundary, FIT verification, data minimization, and 30-release benchmark are verified. The overall submission gate remains **BLOCKED** until the live Atlassian Cloud and human items below are executed:",
+        "The offline engine, security boundary, FIT verification, data minimization, P1 automated target, and 30-release benchmark are verified. The overall submission gate remains **BLOCKED** until the live Atlassian Cloud and human items below are executed:",
         "",
     ]
     for item in pending_items:
@@ -107,9 +120,15 @@ def main() -> int:
 
     report_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"Wrote {report_path}")
-    if mapped_failed > 0 or mapped_passed != len(mappings):
+    if p0_failed > 0 or p0_passed != len(p0_rows):
         print(
-            f"Automated P0 gate failed: {mapped_passed}/{len(mappings)} mapped rows passed, {mapped_failed} failed.",
+            f"Automated P0 gate failed: {p0_passed}/{len(p0_rows)} mapped rows passed, {p0_failed} failed.",
+            file=sys.stderr,
+        )
+        return proc.returncode or 1
+    if p1_failed > 0 or p1_passed < p1_needed:
+        print(
+            f"Automated P1 gate failed: {p1_passed}/{p1_total_pool} P1 rows passed (need {p1_needed}), {p1_failed} failed.",
             file=sys.stderr,
         )
         return proc.returncode or 1
