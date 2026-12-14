@@ -16,6 +16,9 @@ export interface DemoSeedSummary {
   createdIssues: SeededIssueSummary[];
   graphIngested: boolean;
   graphMessage: string;
+  pinnedIssueKey: string;
+  pinnedIssueSummary: string;
+  pinnedIssueUrl: string;
   primaryIssueKey: string;
   primaryIssueUrl: string;
   rovoAvailable: boolean;
@@ -206,14 +209,15 @@ resolver.define('seedDemoScenario', async (req): Promise<DemoSeedSummary> => {
   const projectKey = String(req.payload?.projectKey ?? 'REL').trim().toUpperCase() || 'REL';
   const siteBaseUrl = String(req.payload?.siteBaseUrl ?? '').trim().replace(/\/+$/, '');
 
+  const pinnedSummary = '[PINNED] Try me: assign this to Release Gate — Release 2.5 (Blocked NO-GO)';
   const [rRisky, rBlocked, rClean, rNoEval] = await Promise.all([
     ensureJiraIssue({
       projectKey,
       siteBaseUrl,
       tag: 'rg-demo-2-4-risky',
-      summary: '[Demo] Release 2.4 — Try me: assign this to Release Gate (RISKY)',
+      summary: '[Demo] Release 2.4 — Risky + Graph Catch INC-77 (RISKY with Confluence eval)',
       description:
-        'Pinned starter release (Release 2.4). Contains 2 open High bugs and graph-linked INC-77 when Confluence eval is seeded.',
+        'Demo Release 2.4. Contains 2 open High bugs and graph-linked INC-77 when Confluence eval is seeded.',
       preferredIssueType: 'Epic',
       preferredPriority: 'High',
     }),
@@ -221,8 +225,9 @@ resolver.define('seedDemoScenario', async (req): Promise<DemoSeedSummary> => {
       projectKey,
       siteBaseUrl,
       tag: 'rg-demo-2-5-blocked',
-      summary: '[Demo] Release 2.5 — Blocked by Open Blocker (NO-GO)',
-      description: 'Release 2.5 with an open Blocker child bug. Assign to @ReleaseGate for NO-GO.',
+      summary: pinnedSummary,
+      description:
+        'Pinned Quick-Start release (Release 2.5): assign this issue to @ReleaseGate to receive your first cited NO-GO verdict within 60 seconds.',
       preferredIssueType: 'Epic',
       preferredPriority: 'Highest',
     }),
@@ -351,11 +356,38 @@ resolver.define('seedDemoScenario', async (req): Promise<DemoSeedSummary> => {
     graphMessage = ingestRes.message;
   }
 
+  if (!rBlocked.reused) {
+    await api.asUser().requestJira(route`/rest/api/3/issue/${rBlocked.key}/comment`, {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        body: {
+          type: 'doc',
+          version: 1,
+          content: [
+            {
+              type: 'paragraph',
+              content: [
+                {
+                  type: 'text',
+                  text: 'Try me: Assign this issue to @ReleaseGate (or open Project Sidebar -> Release Gate -> Run Direct Release Gate Check) to generate your first cited Evidence Brief.',
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    });
+  }
+
   const rovoAvailable = await detectRovoAssignable(projectKey);
   return {
     createdIssues,
     graphIngested,
     graphMessage,
+    pinnedIssueKey: rBlocked.key,
+    pinnedIssueSummary: pinnedSummary,
+    pinnedIssueUrl: rBlocked.browseUrl,
     primaryIssueKey: rBlocked.key,
     primaryIssueUrl: rBlocked.browseUrl,
     rovoAvailable,
