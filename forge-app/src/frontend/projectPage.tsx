@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import ForgeReconciler, {
   Button,
   Heading,
@@ -17,6 +17,7 @@ interface DemoSeedSummary {
   graphMessage: string;
   primaryIssueKey: string;
   primaryIssueUrl: string;
+  rovoAvailable: boolean;
 }
 
 interface FallbackVerdict {
@@ -31,12 +32,23 @@ const App = () => {
   const [loading, setLoading] = useState(false);
   const [fallbackLoading, setFallbackLoading] = useState(false);
   const [manualKey, setManualKey] = useState('');
+  const [rovoAvailable, setRovoAvailable] = useState<boolean | null>(null);
   const [result, setResult] = useState<DemoSeedSummary | null>(null);
   const [fallbackVerdict, setFallbackVerdict] = useState<FallbackVerdict | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const projectKey =
     (context?.extension as { project?: { key?: string } } | undefined)?.project?.key ?? 'REL';
+  const siteUrl = context?.siteUrl ?? '';
+
+  useEffect(() => {
+    if (!context) {
+      return;
+    }
+    invoke<{ rovoAvailable: boolean }>('checkRovoStatus', { projectKey })
+      .then((res) => setRovoAvailable(res.rovoAvailable))
+      .catch(() => setRovoAvailable(false));
+  }, [context, projectKey]);
 
   const handleSeedDemo = async () => {
     setLoading(true);
@@ -44,8 +56,10 @@ const App = () => {
     try {
       const summary = await invoke<DemoSeedSummary>('seedDemoScenario', {
         projectKey,
+        siteBaseUrl: siteUrl,
       });
       setResult(summary);
+      setRovoAvailable(summary.rovoAvailable);
       if (summary.primaryIssueKey) {
         setManualKey(summary.primaryIssueKey);
       }
@@ -79,23 +93,43 @@ const App = () => {
     <Stack space="space.200">
       <Heading as="h2">Release Gate — Pre-Release Evidence Brief</Heading>
       <Text>
-        Assign any release epic or ticket to @ReleaseGate to receive a cited GO, RISKY, NO-GO, or
-        INSUFFICIENT EVIDENCE brief across Jira, Confluence eval pages, and Teamwork Graph.
+        Assign any release epic or ticket in project {projectKey} to @ReleaseGate to receive a cited
+        GO, RISKY, NO-GO, or INSUFFICIENT EVIDENCE brief across Jira, Confluence eval pages, and Teamwork Graph.
       </Text>
 
       <Button appearance="primary" isDisabled={loading} onClick={handleSeedDemo}>
         {loading ? 'Loading Demo Release Scenarios...' : 'Load Demo Release Scenario'}
       </Button>
 
-      <SectionMessage appearance="information" title="Rovo not enabled on this Jira site?">
+      {rovoAvailable === false && (
+        <SectionMessage
+          appearance="warning"
+          title="Rovo Agent Assignment is off or unavailable on this Jira site"
+        >
+          <Text>
+            @ReleaseGate was not found in the assignable agents list for project {projectKey}. You can still
+            test every Release Gate workflow right here using Run Direct Release Gate Check below—it calls
+            the exact same FIT-authenticated remote backend and posts the cited ADF comment onto Jira.
+          </Text>
+        </SectionMessage>
+      )}
+
+      <SectionMessage
+        appearance="information"
+        title={
+          rovoAvailable === false
+            ? 'Direct Release Gate Check (Rovo-off fallback active)'
+            : 'Rovo not enabled or prefer a 1-click check?'
+        }
+      >
         <Stack space="space.100">
           <Text>
-            If @ReleaseGate does not appear in your Assignee picker (Rovo disabled or rolling out),
-            enter a release key below to post the exact same FIT-authenticated verdict comment directly.
+            Enter a release key below to run the exact same FIT-authenticated evaluation and post a cited
+            Release Readiness Card comment directly on the Jira issue.
           </Text>
           <Textfield
             name="issueKey"
-            placeholder="REL-101"
+            placeholder={`${projectKey}-1`}
             value={manualKey}
             onChange={(e) => setManualKey(e.target.value)}
           />
@@ -115,16 +149,22 @@ const App = () => {
         <SectionMessage appearance="success" title="Demo Release Scenarios Ready">
           <Stack space="space.100">
             <Text>
-              Start with <Link href={result.primaryIssueUrl}>{result.primaryIssueKey}</Link> and
-              assign it to @ReleaseGate.
+              {result.rovoAvailable
+                ? `Start by assigning ${result.primaryIssueKey} to @ReleaseGate (or click Run Direct Release Gate Check above).`
+                : `Rovo appears disabled here, so click Run Direct Release Gate Check above with ${result.primaryIssueKey} pre-filled.`}
             </Text>
             <Text>{result.graphMessage}</Text>
             {result.createdIssues.map((issue) => (
               <Text key={issue.key}>
                 • <Link href={issue.browseUrl}>{issue.key}</Link> — {issue.scenario}
-                {issue.reused ? ' (already present)' : ''}
+                {issue.reused ? ' (reused existing)' : ''}
               </Text>
             ))}
+            <Text>
+              Note: Jira-only seeding immediately triggers NO-GO (Release 2.5 blocker) and INSUFFICIENT
+              EVIDENCE (Release 2.6 missing eval). Run scripts/seed_atlassian_site.py to also create linked
+              Confluence eval pages for Releases 2.3 and 2.4 + INC-77.
+            </Text>
           </Stack>
         </SectionMessage>
       )}
