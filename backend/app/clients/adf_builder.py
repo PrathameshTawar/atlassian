@@ -5,12 +5,20 @@ from typing import Any
 from app.models.verdict import ReleaseGateVerdict
 
 
-def _text_node(text: str, *, bold: bool = False, href: str | None = None) -> dict[str, Any]:
+def _text_node(
+    text: str,
+    *,
+    bold: bool = False,
+    href: str | None = None,
+    code: bool = False,
+) -> dict[str, Any]:
     marks: list[dict[str, Any]] = []
     if bold:
         marks.append({"type": "strong"})
     if href:
         marks.append({"type": "link", "attrs": {"href": href}})
+    if code:
+        marks.append({"type": "code"})
     node: dict[str, Any] = {"type": "text", "text": text}
     if marks:
         node["marks"] = marks
@@ -66,11 +74,12 @@ def build_verdict_adf(verdict: ReleaseGateVerdict) -> dict[str, Any]:
         }
     )
 
-    # 2. Cited Why Section (<= 5 reasons, every reason linked)
+    # 2. Cited Why Section (top 3 primary reasons above the fold on 1080p; overflow compactly linked)
     if verdict.reasons:
         content.append(_paragraph(_text_node("Why", bold=True)))
+        top_reasons = verdict.reasons[:3]
         why_items = []
-        for idx, reason in enumerate(verdict.reasons, start=1):
+        for idx, reason in enumerate(top_reasons, start=1):
             nodes = [
                 _text_node(f"{idx}. {reason.summary} — "),
                 _text_node(reason.cited_label, bold=True, href=reason.cited_url),
@@ -79,6 +88,19 @@ def build_verdict_adf(verdict: ReleaseGateVerdict) -> dict[str, Any]:
                 nodes.append(_text_node(" [found via Teamwork Graph]"))
             why_items.append({"type": "listItem", "content": [_paragraph(*nodes)]})
         content.append({"type": "bulletList", "content": why_items})
+
+        extra_reasons = verdict.reasons[3:]
+        if extra_reasons:
+            extra_nodes: list[dict[str, Any]] = [_text_node("Additional cited context: ", bold=True)]
+            for idx, reason in enumerate(extra_reasons):
+                if idx > 0:
+                    extra_nodes.append(_text_node("; "))
+                extra_nodes.append(_text_node(f"{reason.summary} ("))
+                extra_nodes.append(_text_node(reason.cited_label, bold=True, href=reason.cited_url))
+                extra_nodes.append(_text_node(")"))
+                if reason.found_via_graph:
+                    extra_nodes.append(_text_node(" [found via Teamwork Graph]"))
+            content.append(_paragraph(*extra_nodes))
 
     # 3. What Would Change This Verdict
     if verdict.what_would_change:
@@ -162,7 +184,14 @@ def build_verdict_adf(verdict: ReleaseGateVerdict) -> dict[str, Any]:
 
     # 6. 3-Line Trust Note + Audit Footer + Copy for Slack
     content.append({"type": "rule"})
-    content.append(_paragraph(_text_node(verdict.trust_note)))
+    trust_lines = [line.strip() for line in verdict.trust_note.splitlines() if line.strip()]
+    if trust_lines:
+        trust_nodes: list[dict[str, Any]] = []
+        for idx, line in enumerate(trust_lines):
+            if idx > 0:
+                trust_nodes.append({"type": "hardBreak"})
+            trust_nodes.append(_text_node(line))
+        content.append(_paragraph(*trust_nodes))
     content.append(
         _paragraph(
             _text_node(
@@ -171,6 +200,6 @@ def build_verdict_adf(verdict: ReleaseGateVerdict) -> dict[str, Any]:
             )
         )
     )
-    content.append(_paragraph(_text_node(verdict.slack_copy_line)))
+    content.append(_paragraph(_text_node(" ".join(verdict.slack_copy_line.split()), code=True)))
 
     return {"type": "doc", "version": 1, "content": content}
