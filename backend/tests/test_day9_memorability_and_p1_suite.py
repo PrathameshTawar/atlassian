@@ -571,6 +571,9 @@ async def test_p1_concurrent_five_evaluations_and_forge_manifest_contract(
     manifest_text = (repo_root / "forge-app" / "manifest.yml").read_text(encoding="utf-8")
     assert "rovo:agentConnector:" in manifest_text
     assert "jira:projectPage:" in manifest_text
+    assert "datasource:" in manifest_text
+    assert "orchestration:" in manifest_text
+    assert "read:jira-user" in manifest_text
     assert "appUserToken:" in manifest_text
     assert "nodejs24.x" in manifest_text
     assert "AIza" not in manifest_text
