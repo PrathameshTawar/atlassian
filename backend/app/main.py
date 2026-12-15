@@ -146,6 +146,16 @@ def create_app(
             "parts": [{"kind": "text", "text": text, "mediaType": "text/markdown"}],
         }
 
+    def _verdict_reply_text(verdict_dict: dict[str, Any] | None) -> str | None:
+        if not verdict_dict:
+            return None
+        md = verdict_dict.get("markdown_summary")
+        if isinstance(md, str) and md.strip():
+            return md
+        headline = str(verdict_dict.get("headline", "")).strip()
+        summary = str(verdict_dict.get("executive_summary", "")).strip()
+        return f"{headline}\n{summary}".strip() or None
+
     def _build_a2a_task_payload(
         task_id: str,
         context_id: str,
@@ -156,22 +166,34 @@ def create_app(
         v1: bool = False,
     ) -> dict[str, Any]:
         status_obj: dict[str, Any] = {"state": state}
-        if message_text is not None:
+        resolved_text = message_text or _verdict_reply_text(verdict_dict)
+        if resolved_text is not None:
             status_obj["message"] = _build_a2a_message(
-                task_id, context_id, message_text, v1=v1
+                task_id, context_id, resolved_text, v1=v1
             )
+        artifact_parts: list[dict[str, Any]] = []
+        if verdict_dict:
+            artifact_parts.append(
+                {
+                    "kind": "data",
+                    "data": verdict_dict,
+                    "mediaType": "application/json",
+                }
+            )
+            if resolved_text:
+                artifact_parts.append(
+                    {
+                        "kind": "text",
+                        "text": resolved_text,
+                        "mediaType": "text/markdown",
+                    }
+                )
         artifacts = (
             [
                 {
                     "artifactId": f"art-{task_id}",
                     "name": "release-evidence-card",
-                    "parts": [
-                        {
-                            "kind": "data",
-                            "data": verdict_dict,
-                            "mediaType": "application/json",
-                        }
-                    ],
+                    "parts": artifact_parts,
                 }
             ]
             if verdict_dict
@@ -291,58 +313,89 @@ def create_app(
         if method in ("message/stream", "SendStreamingMessage"):
 
             async def _sse_stream() -> AsyncIterator[str]:
-                for step_text in (
-                    f"Reading Jira issues for {issue_key}...",
-                    "Querying Teamwork Graph and Confluence evaluation pages...",
-                ):
-                    status_payload = {
-                        "state": "TASK_STATE_WORKING",
-                        "message": _build_a2a_message(
-                            task_id, context_id, step_text, v1=is_v1
-                        ),
-                    }
-                    result_frame = (
-                        {
-                            "statusUpdate": {
-                                "taskId": task_id,
-                                "contextId": context_id,
-                                "status": status_payload,
-                                "final": False,
-                            }
-                        }
-                        if is_v1
-                        else {
-                            "id": task_id,
-                            "contextId": context_id,
-                            "status": status_payload,
-                        }
-                    )
-                    yield f"data: {json.dumps({'jsonrpc': '2.0', 'id': rpc.id, 'result': result_frame})}\n\n"
-                    await asyncio.sleep(0)
+                queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
 
+                async def _on_progress(step_text: str) -> None:
+                    await queue.put(("progress", step_text))
+
+                async def _run_eval() -> None:
+                    try:
+                        verdict_res = await engine.evaluate_release(
+                            issue_key=issue_key,
+                            invoking_user=invoking_user,
+                            fit_ctx=fit_ctx,
+                            post_comment=True,
+                            on_progress=_on_progress,
+                        )
+                        await queue.put(("done", verdict_res))
+                    except HTTPException as exc:
+                        await queue.put(("http_error", exc))
+                    except Exception as exc:  # pragma: no cover - safety net
+                        await queue.put(("error", exc))
+
+                eval_task = asyncio.create_task(_run_eval())
+                verdict: ReleaseGateVerdict | None = None
                 try:
-                    verdict = await engine.evaluate_release(
-                        issue_key=issue_key,
-                        invoking_user=invoking_user,
-                        fit_ctx=fit_ctx,
-                        post_comment=True,
-                    )
-                except HTTPException as exc:
-                    store.upsert_task(
-                        task_id=task_id,
-                        context_id=context_id,
-                        release_key=issue_key,
-                        state="TASK_STATE_FAILED",
-                        error_message=str(exc.detail),
-                    )
-                    err_event = {
-                        "jsonrpc": "2.0",
-                        "id": rpc.id,
-                        "error": {"code": -32000, "message": str(exc.detail)},
-                    }
-                    yield f"data: {json.dumps(err_event)}\n\n"
-                    return
+                    while True:
+                        kind, payload_val = await queue.get()
+                        if kind == "progress":
+                            status_payload = {
+                                "state": "TASK_STATE_WORKING",
+                                "message": _build_a2a_message(
+                                    task_id, context_id, str(payload_val), v1=is_v1
+                                ),
+                            }
+                            result_frame = (
+                                {
+                                    "statusUpdate": {
+                                        "taskId": task_id,
+                                        "contextId": context_id,
+                                        "status": status_payload,
+                                        "final": False,
+                                    }
+                                }
+                                if is_v1
+                                else {
+                                    "id": task_id,
+                                    "contextId": context_id,
+                                    "status": status_payload,
+                                }
+                            )
+                            yield f"data: {json.dumps({'jsonrpc': '2.0', 'id': rpc.id, 'result': result_frame})}\n\n"
+                        elif kind == "http_error":
+                            exc = payload_val
+                            store.upsert_task(
+                                task_id=task_id,
+                                context_id=context_id,
+                                release_key=issue_key,
+                                state="TASK_STATE_FAILED",
+                                error_message=str(exc.detail),
+                            )
+                            err_event = {
+                                "jsonrpc": "2.0",
+                                "id": rpc.id,
+                                "error": {"code": -32000, "message": str(exc.detail)},
+                            }
+                            yield f"data: {json.dumps(err_event)}\n\n"
+                            return
+                        elif kind == "error":
+                            err_event = {
+                                "jsonrpc": "2.0",
+                                "id": rpc.id,
+                                "error": {"code": -32000, "message": str(payload_val)},
+                            }
+                            yield f"data: {json.dumps(err_event)}\n\n"
+                            return
+                        elif kind == "done":
+                            verdict = payload_val
+                            break
+                finally:
+                    if not eval_task.done():
+                        eval_task.cancel()
+                        with contextlib.suppress(asyncio.CancelledError):
+                            await eval_task
 
+                assert verdict is not None
                 verdict_dict = verdict.model_dump()
                 store.upsert_task(
                     task_id=task_id,
@@ -356,7 +409,7 @@ def create_app(
                     task_id,
                     context_id,
                     "TASK_STATE_COMPLETED",
-                    message_text=f"{verdict.headline}\n{verdict.executive_summary}",
+                    message_text=verdict.markdown_summary,
                     verdict_dict=verdict_dict,
                     v1=is_v1,
                 )
@@ -407,7 +460,7 @@ def create_app(
             task_id,
             context_id,
             "TASK_STATE_COMPLETED",
-            message_text=f"{verdict.headline}\n{verdict.executive_summary}",
+            message_text=verdict.markdown_summary,
             verdict_dict=verdict_dict,
             v1=is_v1,
         )
