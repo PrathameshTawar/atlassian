@@ -28,23 +28,22 @@ modules:
   graph:connector:
     - key: release-gate-signals-connector
       name: Release Gate CI & AI Eval Connector
-      description: Ingests external staging deployment events and AI evaluation reports into Teamwork Graph.
       icons:
         light: resource:connector-icon-light
         dark: resource:connector-icon-dark
       objectTypes:
         - atlassian:deployment
         - atlassian:document
+      datasource:
+        onConnectionChange:
+          function: onConnectionChange
+      orchestration:
+        taskRunner:
+          function: runIngestion
       capabilities:
         replicatesPermissions: true
         syncFidelity: mirror
         supportsIncrementalSync: true
-      lifecycle:
-        onConnectionChange:
-          function: onConnectionChange
-      triggers:
-        - key: release-gate-ingestion-trigger
-          function: runIngestion
 
   jira:projectPage:
     - key: release-gate-demo-page
@@ -99,6 +98,7 @@ permissions:
   scopes:
     - read:app-user-token
     - read:jira-work
+    - read:jira-user
     - write:jira-work
     - read:confluence-content.summary
     - read:page:confluence
