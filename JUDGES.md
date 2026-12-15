@@ -30,6 +30,7 @@
    python scripts/seed_atlassian_site.py --site https://<your-site>.atlassian.net --project <PROJ> --space <SPACE>
    ```
 5. **Run Release Gate & Check Card Layout:** Open the **Pinned Starter Issue** (`Release 2.5`) or another demo release, assign it to **`@ReleaseGate`** (or click **Run Direct Release Gate Check** in the Rovo-off fallback panel), and confirm within 60 seconds:
+   - Notice `@ReleaseGate` posts the full Markdown Evidence Brief in the Rovo A2A reply (`status.message`), while the mirrored Jira ADF issue comment posts under your user permissions (`x-forge-oauth-user`).
    - Badge panel + top **3** cited reasons fit on one 1080p screen above the fold.
    - Strict 1-line `Copy for Slack:` summary renders cleanly at the bottom.
    - Explicit 3-line trust note (`What it read`, `What it never touched`, `What leaves Atlassian`).
@@ -42,18 +43,18 @@
 | :--- | :--- | :--- | :--- |
 | **1. Blocked Hold** | Assign Release 2.5 (`NO-GO`) | `NO-GO (confidence: high)` | Flags the open Highest/Blocker bug with clickable Jira URL and **"What would change this verdict"**. |
 | **2. Refuses to Guess** | Assign Release 2.6 | `INSUFFICIENT EVIDENCE (confidence: low)` | Explicitly refuses to guess `GO` or `RISKY` when evaluation data is absent. |
-| **3. The Graph Catch** | Assign Release 2.4 (with Confluence eval seeded) | `RISKY (confidence: medium)` | Surfaces `INC-77` tagged **`[found via Teamwork Graph]`** via two-hop Confluence -> Incident traversal even though the epic never linked it directly. |
+| **3. Two-Hop & Graph Catch** | Assign Release 2.4 (with Confluence eval seeded) | `RISKY (confidence: medium)` | Surfaces `INC-77` tagged **`[found via linked Confluence page]`** (Confluence -> Incident REST lookup) plus any linked CI/CD deployment returned by Teamwork Graph (`[Teamwork Graph]`). |
 | **4. The Flip** | Resolve the blocker on Release 2.5 + re-assign | `NO-GO -> GO` | Comment opens with an explicit **Change Note** (`NO-GO -> GO because <KEY> resolved`) without mutating Jira workflow states. |
 
 ---
 
-## 4. Clean-Site & Stranger Readability Matrix (For Final Ship Sign-Off)
+## 4. Clean-Site, Live Accuracy & Stranger Readability Matrix (For Final Ship Sign-Off)
 
-| Clean Test Site | Rovo Status | Idempotent Seed (x2) | Stranger Readability (`<= 20s`, `>= 4/5`) | Elapsed (Install -> 1st Verdict `<= 3m`) |
-| :--- | :--- | :--- | :--- | :--- |
-| Dev Site 1 (`primary`) | `<PENDING>` | `<PENDING>` | `<PENDING>` | `<PENDING>` |
-| Clean Site 2 (`fresh cloud-dev`) | `<PENDING>` | `<PENDING>` | `<PENDING>` | `<PENDING>` |
-| Clean Site 3 (`Rovo-off fallback`) | `<PENDING>` | `<PENDING>` | `<PENDING>` | `<PENDING>` |
+| Clean Test Site | Rovo Status | Idempotent Seed (x2) | 4 Seeded + ~10 Real Releases Accuracy | Stranger Readability (`<= 20s`, `>= 4/5`) | Elapsed (Install -> 1st Verdict `<= 3m`) |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Dev Site 1 (`primary`) | `<PENDING>` | `<PENDING>` | `<PENDING>` | `<PENDING>` | `<PENDING>` |
+| Clean Site 2 (`fresh cloud-dev`) | `<PENDING>` | `<PENDING>` | `<PENDING>` | `<PENDING>` | `<PENDING>` |
+| Clean Site 3 (`Rovo-off fallback`) | `<PENDING>` | `<PENDING>` | `<PENDING>` | `<PENDING>` | `<PENDING>` |
 
 ---
 
