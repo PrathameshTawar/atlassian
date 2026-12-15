@@ -37,11 +37,17 @@ Assign a Jira release epic or ticket to **`@ReleaseGate`**. Within 60 seconds, R
 
 ---
 
-## Pre-Submit Verification Checklist (Days 8–10)
+## Pre-Submit Verification Checklist (Day 10 Ship)
+
+- **Repository URL:** `https://github.com/PrathameshTawar/atlassian`
+- **Install Link:** `<PENDING_FORGE_INSTALL_URL>` *(update after `forge deploy` -> Developer Console -> Distribution -> test from fresh Atlassian account)*
+- **Live Health Endpoint:** `<PENDING_HTTPS_URL>/health`
+- **Public YouTube Demo (`< 5m`):** `<PENDING_YOUTUBE_URL>` *(shot list in [DEMO_SCRIPT.md](DEMO_SCRIPT.md))*
+- **Data Handling Doc:** [DATA_HANDLING.md](DATA_HANDLING.md) · **Judge Walkthrough:** [JUDGES.md](../JUDGES.md)
 
 - [x] Offline automated suite (`47/47` pytest checks, `39/39` automated P0 rows, `54/56` P1 rows = `96.4%`, `30/30` synthetic labeled releases, `0/14` false GO, `0` uncited claims, local 20-issue latency SLOs).
-- [x] `README.md`, `JUDGES.md`, `docs/BUILD_PLAN.md`, `docs/decisions.md`, `docs/eval_status_report.md`.
-- [ ] Run `forge login`, deploy stable HTTPS backend (`backend/Dockerfile` / `render.yaml` / `railway.json`), set `FORGE_APP_ID` + `GEMINI_API_KEY`.
-- [ ] Complete Day 1–2 Spikes A, B, C on `go.atlassian.com/cloud-dev` and update `docs/decisions.md`.
+- [x] Final `README.md`, `JUDGES.md`, `docs/BUILD_PLAN.md`, `docs/decisions.md`, `docs/DATA_HANDLING.md`, `docs/DEMO_SCRIPT.md`, `docs/eval_status_report.md`, and `docs/DEVPOST_SUBMISSION.md`.
+- [ ] Run `forge login`, deploy stable HTTPS backend (`backend/Dockerfile` / `render.yaml` / `railway.json`), set `FORGE_APP_ID` + `GEMINI_API_KEY`, and attach external uptime check to `/healthz`.
+- [ ] Complete Day 1–2 Spikes A, B, C on `go.atlassian.com/cloud-dev` and record live results in `docs/decisions.md`.
 - [ ] Test clean-site install link from a fresh Atlassian account (3 sites) and complete the 3-minute stranger readability test (`>= 4/5`).
-- [ ] Record `< 5`-minute public YouTube demo showing real Jira footage (30–45s per bonus tag) and publish Devpost submission.
+- [ ] Record `< 5`-minute public YouTube demo showing real Jira footage (30–45s per bonus tag, zero third-party trademarks/music), save Devpost draft, verify editability vs. holding final submit until **Mon, Dec 21** (deadline **Tue, Dec 22, 12:00 PM PT** / **Wed, Dec 23, 1:30 AM IST**).
