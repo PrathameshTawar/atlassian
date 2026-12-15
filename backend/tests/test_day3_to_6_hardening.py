@@ -773,7 +773,8 @@ async def test_day4_teamwork_graph_curated_query_two_hop_inc77_and_confluence_ti
 
         inc_reasons = [r for r in verdict["reasons"] if r["cited_label"] == "INC-77"]
         assert len(inc_reasons) == 1
-        assert inc_reasons[0]["found_via_graph"] is True
+        assert inc_reasons[0]["discovery_source"] == "confluence_two_hop"
+        assert inc_reasons[0]["found_via_graph"] is False
         assert inc_reasons[0]["cited_url"] == "https://team.atlassian.net/browse/INC-77"
         assert all(r["evidence_id"] in verdict["retrieved_evidence_ids"] for r in verdict["reasons"])
 
@@ -789,7 +790,18 @@ async def test_day4_teamwork_graph_curated_query_two_hop_inc77_and_confluence_ti
 
         adf_json = json.dumps(posted_comments[0]["body"])
         assert "INC-77" in adf_json
-        assert "[found via Teamwork Graph]" in adf_json
+        assert "[found via linked Confluence page]" in adf_json
+        assert "[Teamwork Graph]" in adf_json
+
+        # Verify api.atlassian.com Forge gateway resolves /graphql/twg first with 404 fallback cleanly
+        from app.clients.atlassian import _resolve_atlassian_bases, _resolve_twg_candidates
+
+        _, _, stargate_twg = _resolve_atlassian_bases("https://api.atlassian.com/ex/jira/c1", "c1")
+        assert stargate_twg == "https://api.atlassian.com/graphql/twg"
+        assert _resolve_twg_candidates(stargate_twg) == [
+            "https://api.atlassian.com/graphql/twg",
+            "https://api.atlassian.com/gateway/api/graphql/twg",
+        ]
 
 
 async def test_day5_gemini_fallback_metric_guard_risky_flip_and_site_history(
