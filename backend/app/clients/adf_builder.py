@@ -5,6 +5,14 @@ from typing import Any
 from app.models.verdict import ReleaseGateVerdict
 
 
+def _provenance_tag(found_via_graph: bool, discovery_source: str, *, short: bool = False) -> str:
+    if found_via_graph or discovery_source == "teamwork_graph":
+        return " [Teamwork Graph]" if short else " [found via Teamwork Graph]"
+    if discovery_source == "confluence_two_hop":
+        return " [Confluence Two-Hop]" if short else " [found via linked Confluence page]"
+    return ""
+
+
 def _text_node(
     text: str,
     *,
@@ -84,8 +92,9 @@ def build_verdict_adf(verdict: ReleaseGateVerdict) -> dict[str, Any]:
                 _text_node(f"{idx}. {reason.summary} — "),
                 _text_node(reason.cited_label, bold=True, href=reason.cited_url),
             ]
-            if reason.found_via_graph:
-                nodes.append(_text_node(" [found via Teamwork Graph]"))
+            tag = _provenance_tag(reason.found_via_graph, reason.discovery_source)
+            if tag:
+                nodes.append(_text_node(tag))
             why_items.append({"type": "listItem", "content": [_paragraph(*nodes)]})
         content.append({"type": "bulletList", "content": why_items})
 
@@ -98,8 +107,9 @@ def build_verdict_adf(verdict: ReleaseGateVerdict) -> dict[str, Any]:
                 extra_nodes.append(_text_node(f"{reason.summary} ("))
                 extra_nodes.append(_text_node(reason.cited_label, bold=True, href=reason.cited_url))
                 extra_nodes.append(_text_node(")"))
-                if reason.found_via_graph:
-                    extra_nodes.append(_text_node(" [found via Teamwork Graph]"))
+                tag = _provenance_tag(reason.found_via_graph, reason.discovery_source)
+                if tag:
+                    extra_nodes.append(_text_node(tag))
             content.append(_paragraph(*extra_nodes))
 
     # 3. What Would Change This Verdict
@@ -127,7 +137,7 @@ def build_verdict_adf(verdict: ReleaseGateVerdict) -> dict[str, Any]:
 
     rows = [header_row]
     for item in verdict.checks:
-        graph_suffix = " [Teamwork Graph]" if item.found_via_graph else ""
+        graph_suffix = _provenance_tag(item.found_via_graph, item.discovery_source, short=True)
         status_label = f"{item.status} — {item.detail}{graph_suffix}"
         source_para = (
             _paragraph(_text_node(item.cited_label, href=item.cited_url))
@@ -203,3 +213,51 @@ def build_verdict_adf(verdict: ReleaseGateVerdict) -> dict[str, Any]:
     content.append(_paragraph(_text_node(" ".join(verdict.slack_copy_line.split()), code=True)))
 
     return {"type": "doc", "version": 1, "content": content}
+
+
+def build_verdict_markdown(verdict: ReleaseGateVerdict) -> str:
+    """Render the complete Evidence Brief as Markdown for A2A native Jira agent replies."""
+    lines: list[str] = [f"### {verdict.headline}", "", verdict.executive_summary]
+    if verdict.change_note:
+        lines.extend(["", f"**Change Note:** {verdict.change_note}"])
+    if verdict.waived_no_go and verdict.waiver_reason:
+        lines.extend(
+            [
+                "",
+                f"**Override Waiver ({verdict.waiver_author or 'Authorized Lead'}):** {verdict.waiver_reason}",
+            ]
+        )
+
+    if verdict.reasons:
+        lines.extend(["", "**Why**"])
+        for idx, reason in enumerate(verdict.reasons, start=1):
+            tag = _provenance_tag(reason.found_via_graph, reason.discovery_source)
+            lines.append(f"{idx}. {reason.summary} — [{reason.cited_label}]({reason.cited_url}){tag}")
+
+    if verdict.what_would_change:
+        lines.extend(["", "**What would change this verdict**"])
+        for step in verdict.what_would_change:
+            lines.append(f"- {step}")
+
+    if verdict.checks:
+        lines.extend(["", "| Check | Status | Cited Source |", "| :--- | :--- | :--- |"])
+        for item in verdict.checks:
+            suffix = _provenance_tag(item.found_via_graph, item.discovery_source, short=True)
+            src = f"[{item.cited_label}]({item.cited_url})" if item.cited_url else item.cited_label
+            lines.append(f"| {item.check} | {item.status} — {item.detail}{suffix} | {src} |")
+
+    if verdict.warnings:
+        lines.append("")
+        for warning in verdict.warnings:
+            lines.append(f"> Note: {warning}")
+
+    lines.extend(["", "---"])
+    if verdict.trust_note:
+        lines.extend([line.strip() for line in verdict.trust_note.splitlines() if line.strip()])
+    lines.append(
+        f"Run {verdict.evaluated_at} | {verdict.rules_version} | model {verdict.model_name} | "
+        f"FIT Authenticated | Audit ID: {verdict.audit_id}"
+    )
+    if verdict.slack_copy_line:
+        lines.append(f"`{' '.join(verdict.slack_copy_line.split())}`")
+    return "\n".join(lines)
