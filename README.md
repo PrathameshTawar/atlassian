@@ -5,6 +5,8 @@
 **Rules decide; the model only explains.** Release Gate is comment-only by default (`AUTO_CREATE_FOLLOWUPS=false`)—it recommends with evidence and people decide.
 
 - Judge guide: [JUDGES.md](JUDGES.md)
+- Data handling & security statement: [docs/DATA_HANDLING.md](docs/DATA_HANDLING.md)
+- Demo recording script (`< 5m`): [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md)
 - 10-day build plan & decisions: [docs/BUILD_PLAN.md](docs/BUILD_PLAN.md) · [docs/decisions.md](docs/decisions.md)
 - Automated gate report: [docs/eval_status_report.md](docs/eval_status_report.md)
 - Devpost submission draft: [docs/DEVPOST_SUBMISSION.md](docs/DEVPOST_SUBMISSION.md)
@@ -33,7 +35,7 @@ flowchart LR
 ## Repository Layout
 
 - `JUDGES.md` — 3-minute install, idempotent Demo Seeder walkthrough, and Rovo-off fallback instructions.
-- `docs/` — `BUILD_PLAN.md`, `decisions.md`, `STAGE1_MEMO.md`, `eval_status_report.md`, and `DEVPOST_SUBMISSION.md`.
+- `docs/` — `BUILD_PLAN.md`, `decisions.md`, `STAGE1_MEMO.md`, `DATA_HANDLING.md`, `DEMO_SCRIPT.md`, `eval_status_report.md`, and `DEVPOST_SUBMISSION.md`.
 - `forge-app/` — Atlassian Forge app (`rovo:agentConnector`, idempotent `jira:projectPage` Demo Seeder + fallback evaluator, and optional/stretch `graph:connector`).
 - `backend/` — FastAPI A2A (`message/send`, SSE `message/stream`, `tasks/get`) remote backend, FIT JWKS verifier, sanitizer, per-site rate limiter, Verdict Rules v1, deterministic Confluence HTML table parser, citation validator, Gemini narrator, SQLite 7-day data-minimization store, `Dockerfile`, `requirements.txt`, `render.yaml`, and `railway.json`.
 - `scripts/` — `seed_atlassian_site.py` (offline fixture verifier & live Jira/Confluence seeder), `run_evals.py` (118-behavior tracker & pytest gate runner), `benchmark_latency.py` (20-issue TCP HTTP/SSE latency probe), and `smoke_check.ps1` (`/health` + `401` FIT probe).
@@ -93,3 +95,25 @@ Measure 20-issue HTTP + SSE latency SLOs:
 ```powershell
 python d:\atlessian\scripts\benchmark_latency.py
 ```
+
+---
+
+## Live Deployment & Forge Distribution (Stay Live Through Feb 15, 2027)
+
+1. **Deploy the HTTPS Backend (`backend/render.yaml` / `backend/Dockerfile`):**
+   - Deploy `backend/` as a Docker web service with persistent disk mounted at `/data` (`SQLITE_DB_PATH=/data/release_gate.db`).
+   - Set environment variables: `APP_ENV=production`, `PROVIDER_MODE=live`, `LLM_MODE=gemini`, `GEMINI_MODEL=gemini-2.5-flash`, `FORGE_APP_ID=<your-uuid-or-ari>`, `GEMINI_API_KEY=<your-key>`, `AUTO_CREATE_FOLLOWUPS=false`, `DAILY_SPEND_CAP_USD=5.0`, `DATA_RETENTION_DAYS=7`.
+   - Point an external uptime monitor at `https://<your-backend-domain>/healthz` (expect `204 No Content`).
+   - Verify live deployment + FIT auth enforcement:
+     ```powershell
+     pwsh -File d:\atlessian\scripts\smoke_check.ps1 -BaseUrl https://<your-backend-domain>
+     ```
+2. **Register & Deploy the Forge App (`forge-app/`):**
+   - Set `remotes[0].baseUrl` in `forge-app/manifest.yml` to `https://<your-backend-domain>`.
+   - Run `forge login`, `forge register` (populates `app.id`), then inside `forge-app/`:
+     ```powershell
+     npm run check
+     forge deploy
+     forge install
+     ```
+   - Enable sharing in **Atlassian Developer Console -> Distribution** to generate the clean-site install link, update [JUDGES.md](JUDGES.md), and test end-to-end on a fresh account (`go.atlassian.com/cloud-dev`).
