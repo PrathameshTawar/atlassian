@@ -72,11 +72,15 @@ async def test_a2a_streaming_sse_progress_and_completion(
         for line in resp.text.splitlines()
         if line.startswith("data: ")
     ]
-    assert len(frames) == 3
-    assert frames[0]["result"]["status"]["state"] == "TASK_STATE_WORKING"
-    assert frames[1]["result"]["status"]["state"] == "TASK_STATE_WORKING"
-    assert frames[2]["result"]["status"]["state"] == "TASK_STATE_COMPLETED"
-    verdict = frames[2]["result"]["artifacts"][0]["parts"][0]["data"]
+    assert len(frames) >= 4
+    assert all(f["result"]["status"]["state"] == "TASK_STATE_WORKING" for f in frames[:-1])
+    step_texts = [f["result"]["status"]["message"]["parts"][0]["text"] for f in frames[:-1]]
+    assert any("Reading release" in txt for txt in step_texts)
+    assert any("Verdict Rules v1" in txt for txt in step_texts)
+    final_frame = frames[-1]["result"]
+    assert final_frame["status"]["state"] == "TASK_STATE_COMPLETED"
+    assert "### RELEASE GATE | REL-204 | RISKY" in final_frame["status"]["message"]["parts"][0]["text"]
+    verdict = final_frame["artifacts"][0]["parts"][0]["data"]
     assert verdict["verdict"] == "RISKY"
 
 
