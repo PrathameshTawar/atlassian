@@ -157,6 +157,7 @@ def evaluate_release_policy(
                 cited_label=f"{lead.key} ({lead.status})",
                 cited_url=lead.url,
                 found_via_graph=lead.from_teamwork_graph,
+                discovery_source=lead.discovery_source,
             )
         )
         for blocker in hard_jira_items:
@@ -167,6 +168,7 @@ def evaluate_release_policy(
                     cited_label=blocker.key,
                     cited_url=blocker.url,
                     found_via_graph=blocker.from_teamwork_graph,
+                    discovery_source=blocker.discovery_source,
                 )
             )
             proposed_actions.append(
@@ -198,6 +200,7 @@ def evaluate_release_policy(
                     cited_label=f"{lead.key} (High)",
                     cited_url=lead.url,
                     found_via_graph=lead.from_teamwork_graph,
+                    discovery_source=lead.discovery_source,
                 )
             )
             for hb in open_high_bugs[:2]:
@@ -208,6 +211,7 @@ def evaluate_release_policy(
                         cited_label=hb.key,
                         cited_url=hb.url,
                         found_via_graph=hb.from_teamwork_graph,
+                        discovery_source=hb.discovery_source,
                     )
                 )
             what_would_change.append(f"Close High bugs ({keys_str}) -> GO")
@@ -222,6 +226,7 @@ def evaluate_release_policy(
                         cited_label=f"{s2.key} ({s2.status})",
                         cited_url=s2.url,
                         found_via_graph=s2.from_teamwork_graph,
+                        discovery_source=s2.discovery_source,
                     )
                 )
             reasons.append(
@@ -231,6 +236,7 @@ def evaluate_release_policy(
                     cited_label=s2.key,
                     cited_url=s2.url,
                     found_via_graph=s2.from_teamwork_graph,
+                    discovery_source=s2.discovery_source,
                 )
             )
             what_would_change.append(f"Verify mitigation on Sev2 incident {s2.key}")
@@ -275,6 +281,7 @@ def evaluate_release_policy(
                 cited_label=inc.key,
                 cited_url=inc.url,
                 found_via_graph=inc.from_teamwork_graph,
+                discovery_source=inc.discovery_source,
                 is_context_only=True,
             )
         )
@@ -573,8 +580,14 @@ def evaluate_release_policy(
         if not what_would_change:
             what_would_change.append("A newly opened Blocker, Sev1/Sev2 incident, or failing eval would downgrade GO")
 
-    # Prioritize Teamwork Graph reasons so graph-derived items remain visible under the 5-reason cap
-    reasons_sorted = sorted(reasons, key=lambda r: (0 if r.found_via_graph else 1, 1 if r.is_context_only else 0))
+    # Prioritize Teamwork Graph and linked Confluence context items under the 5-reason cap
+    reasons_sorted = sorted(
+        reasons,
+        key=lambda r: (
+            0 if r.found_via_graph else (1 if r.discovery_source == "confluence_two_hop" else 2),
+            1 if r.is_context_only else 0,
+        ),
+    )
     capped_reasons = reasons_sorted[: settings.max_reasons]
 
     pages_checked = bundle.pages_checked or (
