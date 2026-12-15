@@ -52,7 +52,7 @@ flowchart LR
 
 ## Automated Evaluation Snapshot
 
-Executed via `python scripts/run_evals.py` (**47/47 pytest tests passed; 39/39 automated P0 rows verified; 54/56 P1 rows = 96.4% verified**), `python scripts/benchmark_latency.py`, `npm run typecheck` (`tsc --noEmit`), and `scripts/smoke_check.ps1`:
+Executed via `python scripts/run_evals.py` (**48/48 pytest tests passed; 39/39 automated P0 rows verified; 54/56 P1 rows = 96.4% verified**), `python scripts/benchmark_latency.py`, `npm run typecheck` (`tsc --noEmit`), and `scripts/smoke_check.ps1`:
 
 | Test Suite / Check | Coverage | Observed Result | Notes |
 | :--- | :--- | :--- | :--- |
@@ -60,6 +60,7 @@ Executed via `python scripts/run_evals.py` (**47/47 pytest tests passed; 39/39 a
 | `tests/test_a2a_and_verdict.py` | A2A `REL-101`, ADF card, Change Note flip, Gemini schema repair | **6 / 6 PASSED** | Comment-only default, idempotent opt-in follow-ups, `INC-77` graph catch. |
 | `tests/test_day3_to_6_hardening.py` | Confluence `<time>`, Rules v1, A2A v1.0, TWG + `INC-77`, Day 5 guards, Day 6 WAL + `/healthz` + shutdown recovery, Day 8 idempotent reset | **11 / 11 PASSED** | WAL SQLite + `ping()`, clean shutdown recovery, 6h purge loop, `RISKY -> GO` Change Note, SSE `X-Accel-Buffering: no`, idempotent seed reset. |
 | `tests/test_day9_memorability_and_p1_suite.py` | Day 9 1080p card density, 3-line trust note, 1-line Slack copy, Hinglish/long-markdown/TZ/boundary edge cases, base64/bidi sanitization, 5-way concurrency, Forge manifest contract | **7 / 7 PASSED** | Tops off **54/56 (`96.4%`)** automated P1 rows against `>= 51/56` (`90%`) Day 9 freeze gate. |
+| `tests/test_day10_live_seeder_parity.py` | Live CLI/UI `rg-demo-*` label parity, `Epic`/`Highest` clean-site fallbacks, repeat-run link/page idempotency | **1 / 1 PASSED** | Ensures zero duplicate issues/links when running Forge UI seeder + CLI Confluence seeder together. |
 | `tests/test_labeled_benchmark_and_p0.py` | 30-release synthetic benchmark, SSE streaming, 10x determinism | **3 / 3 PASSED** | **`30/30` exact match**, **`0/14` false GO**, **`0` uncited claims**. |
 | `tests/test_security_and_edge_cases.py` | Live 2-user ACLs (`403` vs `200`), eval-page/comment-hidden prompt injection, dependency retries (`429`/`500`/timeout), scale, kill switch | **10 / 10 PASSED** | HTML comment injection neutralized, zero OAuth tokens in logs, secondary timeouts degrade safely (`INSUFFICIENT EVIDENCE`). |
 | `scripts/benchmark_latency.py` | Real TCP `uvicorn` (`20` `SendMessage` + `10` `SendStreamingMessage`, 20-issue scenario) | **PASSED** | Local HTTP/SSE overhead well within `5s` / `30s` / `60s` SLOs (`slos_met: true` under fixture + mock LLM; live Cloud/Gemini RTT adds at runtime). |
