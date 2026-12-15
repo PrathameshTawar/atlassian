@@ -4,6 +4,7 @@ import json
 import logging
 import re
 from abc import ABC, abstractmethod
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -31,6 +32,8 @@ from app.security.sanitizer import sanitize_external_url, sanitize_untrusted_tex
 
 logger = logging.getLogger("release_gate.atlassian")
 
+ProgressCallback = Callable[[str], Awaitable[None]]
+
 RESOLVED_STATUSES = {"done", "closed", "resolved", "completed", "mitigated"}
 CONFLUENCE_PAGE_ID_RE = re.compile(r"/pages/(\d+)")
 
@@ -54,6 +57,7 @@ class AtlassianProvider(ABC):
         issue_key: str,
         invoking_user: str,
         fit_ctx: FITContext | None = None,
+        on_progress: ProgressCallback | None = None,
     ) -> ReleaseEvidenceBundle:
         ...
 
@@ -209,6 +213,14 @@ class FixtureAtlassianProvider(AtlassianProvider):
                     created_at=created_at,
                     updated_at=updated_at,
                     linked_keys=filtered_links,
+                    discovery_source=str(
+                        raw_issue.get(
+                            "discovery_source",
+                            "teamwork_graph"
+                            if raw_issue.get("from_teamwork_graph", from_graph)
+                            else "direct_jira",
+                        )
+                    ),  # type: ignore[arg-type]
                     from_teamwork_graph=bool(raw_issue.get("from_teamwork_graph", from_graph)),
                     allowed_users=raw_issue.get("allowed_users"),
                     restricted_project=bool(raw_issue.get("restricted_project", False)),
@@ -221,7 +233,10 @@ class FixtureAtlassianProvider(AtlassianProvider):
         issue_key: str,
         invoking_user: str,
         fit_ctx: FITContext | None = None,
+        on_progress: ProgressCallback | None = None,
     ) -> ReleaseEvidenceBundle:
+        if on_progress is not None:
+            await on_progress(f"Reading release & linked Jira work items for {issue_key}...")
         scenario = self._scenarios.get(issue_key)
         if not scenario or not _user_has_access(scenario.get("allowed_users"), invoking_user):
             raise HTTPException(
@@ -298,6 +313,9 @@ class FixtureAtlassianProvider(AtlassianProvider):
         ai_eval: AIEvalEvidence | None = None
         graph_incidents: list[JiraIssueEvidence] = []
         graph_relationships_checked = 0
+
+        if on_progress is not None:
+            await on_progress(f"Parsing Confluence eval pages & querying Teamwork Graph for {issue_key}...")
 
         if not partial_graph_error:
             graph_incidents, omitted_graph_inc, inj_graph_inc = self._parse_issues(
@@ -437,8 +455,21 @@ def _resolve_atlassian_bases(api_base_url: str, cloud_id: str) -> tuple[str, str
         if cloud_id
         else f"{gateway_root}/wiki/api/v2"
     )
-    twg_url = f"{gateway_root}/gateway/api/graphql/twg"
+    if ".atlassian.com" in gateway_root and "atlassian.net" not in gateway_root:
+        twg_url = f"{gateway_root}/graphql/twg"
+    else:
+        twg_url = f"{gateway_root}/gateway/api/graphql/twg"
     return jira_base, confluence_base, twg_url
+
+
+def _resolve_twg_candidates(primary_twg_url: str) -> list[str]:
+    root = primary_twg_url.rsplit("/graphql", 1)[0].removesuffix("/gateway/api").rstrip("/")
+    alt = (
+        f"{root}/gateway/api/graphql/twg"
+        if primary_twg_url.endswith("/graphql/twg") and "/gateway/api/" not in primary_twg_url
+        else f"{root}/graphql/twg"
+    )
+    return [primary_twg_url, alt]
 
 
 def _extract_site_base_url(self_url: str | None) -> str:
@@ -483,6 +514,7 @@ def _build_live_issue_evidence(
     site_base_url: str,
     *,
     from_teamwork_graph: bool = False,
+    discovery_source: str | None = None,
     force_incident: bool = False,
 ) -> JiraIssueEvidence | None:
     t_key = str(raw_item.get("key", "")).strip()
@@ -492,6 +524,7 @@ def _build_live_issue_evidence(
     summary_clean = sanitize_untrusted_text(t_fields.get("summary", ""), 240).text
     raw_type = str(t_fields.get("issuetype", {}).get("name", "Task"))
     issue_type = "Incident" if (force_incident or raw_type.lower() == "incident") else raw_type
+    resolved_discovery = discovery_source or ("teamwork_graph" if from_teamwork_graph else "direct_jira")
     return JiraIssueEvidence(
         key=t_key,
         summary=summary_clean,
@@ -501,6 +534,7 @@ def _build_live_issue_evidence(
         created_at=_parse_iso_dt(t_fields.get("created")),
         updated_at=_parse_iso_dt(t_fields.get("updated")),
         from_teamwork_graph=from_teamwork_graph,
+        discovery_source=resolved_discovery,  # type: ignore[arg-type]
         source="teamwork_graph" if from_teamwork_graph else "jira",
         url=f"{site_base_url}/browse/{t_key}",
     )
@@ -565,6 +599,7 @@ class LiveAtlassianProvider(AtlassianProvider):
         issue_key: str,
         invoking_user: str,
         fit_ctx: FITContext | None = None,
+        on_progress: ProgressCallback | None = None,
     ) -> ReleaseEvidenceBundle:
         headers = self._auth_headers(fit_ctx)
         assert fit_ctx is not None
@@ -572,6 +607,9 @@ class LiveAtlassianProvider(AtlassianProvider):
         jira_base, confluence_base, twg_url = _resolve_atlassian_bases(
             fit_ctx.api_base_url, cloud_id
         )
+
+        if on_progress is not None:
+            await on_progress(f"Reading release & linked Jira work items for {issue_key}...")
 
         async with self._client() as client:
             try:
@@ -645,6 +683,8 @@ class LiveAtlassianProvider(AtlassianProvider):
                 partial_graph_error = "Jira child-issue lookup unavailable after retries."
 
             # Fetch Jira Remote Links -> Confluence Eval Table & Runbook pages (as invoking user)
+            if on_progress is not None:
+                await on_progress(f"Scanning linked Confluence pages & querying Teamwork Graph for {resolved_key}...")
             pages_checked = 0
             ai_eval: AIEvalEvidence | None = None
             runbook: ConfluenceRunbookEvidence | None = None
@@ -758,13 +798,18 @@ class LiveAtlassianProvider(AtlassianProvider):
                   }
                 }
                 """
-                twg_resp = await self._request_with_retry(
-                    client,
-                    "POST",
-                    twg_url,
-                    headers,
-                    {"query": gql_query, "variables": {"id": issue_ari}},
-                )
+                twg_resp = None
+                for candidate_twg_url in _resolve_twg_candidates(twg_url):
+                    twg_resp = await self._request_with_retry(
+                        client,
+                        "POST",
+                        candidate_twg_url,
+                        headers,
+                        {"query": gql_query, "variables": {"id": issue_ari}},
+                    )
+                    if twg_resp.status_code != 404:
+                        break
+                assert twg_resp is not None
                 if twg_resp.status_code >= 400:
                     partial_graph_error = f"Teamwork Graph returned HTTP {twg_resp.status_code}"
                 else:
@@ -840,7 +885,8 @@ class LiveAtlassianProvider(AtlassianProvider):
                 inc_ev = _build_live_issue_evidence(
                     cand_data,
                     site_base_url,
-                    from_teamwork_graph=True,
+                    from_teamwork_graph=False,
+                    discovery_source="confluence_two_hop",
                     force_incident=True,
                 )
                 if inc_ev:
