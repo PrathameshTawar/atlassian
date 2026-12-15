@@ -54,10 +54,11 @@ def verify_local_fixtures(repo_root: Path) -> None:
     print(f"Verified local fixtures: {len(releases)} demo scenarios, {len(cases)} labeled releases ({counts}).")
 
 
-def _find_jira_issue_by_label(
-    client: httpx.Client, site: str, headers: dict[str, str], project: str, label: str
+def _find_jira_issue_by_labels(
+    client: httpx.Client, site: str, headers: dict[str, str], project: str, labels: list[str]
 ) -> str | None:
-    jql = f'project = "{project}" AND labels = "{label}"'
+    label_clause = " OR ".join(f'labels = "{lbl}"' for lbl in labels)
+    jql = f'project = "{project}" AND ({label_clause}) ORDER BY created ASC'
     resp = client.get(
         f"{site}/rest/api/3/search/jql",
         headers=headers,
@@ -77,49 +78,122 @@ def _ensure_jira_issue(
     tag_label: str,
     summary: str,
     issue_type: str,
-    priority: str,
+    priority: str | None,
     description: str,
     mark_done: bool = False,
+    legacy_labels: list[str] | None = None,
 ) -> str:
-    existing = _find_jira_issue_by_label(client, site, headers, project, tag_label)
+    lookup_labels = [tag_label, *(legacy_labels or [])]
+    existing = _find_jira_issue_by_labels(client, site, headers, project, lookup_labels)
     if existing:
         return existing
 
-    payload = {
-        "fields": {
-            "project": {"key": project},
-            "summary": summary,
-            "issuetype": {"name": issue_type},
-            "priority": {"name": priority},
-            "labels": ["release-gate-demo", tag_label],
-            "description": {
-                "type": "doc",
-                "version": 1,
-                "content": [{"type": "paragraph", "content": [{"type": "text", "text": description}]}],
-            },
-        }
-    }
-    resp = client.post(f"{site}/rest/api/3/issue", headers=headers, json=payload)
-    if resp.status_code == 400 and issue_type != "Task":
-        payload["fields"]["issuetype"] = {"name": "Task"}
-        resp = client.post(f"{site}/rest/api/3/issue", headers=headers, json=payload)
-    resp.raise_for_status()
-    key = str(resp.json()["key"])
+    issue_types = ["Task"] if issue_type == "Task" else [issue_type, "Task"]
+    if priority:
+        priorities: list[str | None] = (
+            ["Highest", "High", None] if priority == "Highest" else [priority, None]
+        )
+    else:
+        priorities = [None]
+
+    last_resp: httpx.Response | None = None
+    created_key: str | None = None
+
+    for candidate_type in issue_types:
+        for candidate_priority in priorities:
+            fields: dict[str, Any] = {
+                "project": {"key": project},
+                "summary": summary,
+                "issuetype": {"name": candidate_type},
+                "labels": ["release-gate-demo", tag_label],
+                "description": {
+                    "type": "doc",
+                    "version": 1,
+                    "content": [{"type": "paragraph", "content": [{"type": "text", "text": description}]}],
+                },
+            }
+            if candidate_priority:
+                fields["priority"] = {"name": candidate_priority}
+            resp = client.post(f"{site}/rest/api/3/issue", headers=headers, json={"fields": fields})
+            last_resp = resp
+            if 200 <= resp.status_code < 300:
+                created_key = str(resp.json()["key"])
+                break
+            if resp.status_code != 400:
+                resp.raise_for_status()
+        if created_key:
+            break
+
+    if not created_key:
+        assert last_resp is not None
+        last_resp.raise_for_status()
+        raise RuntimeError(f"Failed to create Jira issue for {tag_label}")
 
     if mark_done:
-        trans = client.get(f"{site}/rest/api/3/issue/{key}/transitions", headers=headers)
+        trans = client.get(f"{site}/rest/api/3/issue/{created_key}/transitions", headers=headers)
         if trans.status_code == 200:
             done_t = next(
-                (t["id"] for t in trans.json().get("transitions", []) if t["name"].lower() in {"done", "resolved"}),
+                (t["id"] for t in trans.json().get("transitions", []) if t["name"].lower() in {"done", "resolved", "closed"}),
                 None,
             )
             if done_t:
                 client.post(
-                    f"{site}/rest/api/3/issue/{key}/transitions",
+                    f"{site}/rest/api/3/issue/{created_key}/transitions",
                     headers=headers,
                     json={"transition": {"id": done_t}},
                 )
-    return key
+    return created_key
+
+
+def _ensure_issue_link(
+    client: httpx.Client, site: str, headers: dict[str, str], inward_key: str, outward_key: str
+) -> None:
+    parent_resp = client.get(
+        f"{site}/rest/api/3/issue/{inward_key}",
+        headers=headers,
+        params={"fields": "issuelinks"},
+    )
+    if parent_resp.status_code == 200:
+        links = parent_resp.json().get("fields", {}).get("issuelinks", [])
+        if any(
+            (lnk.get("outwardIssue") or {}).get("key") == outward_key
+            or (lnk.get("inwardIssue") or {}).get("key") == outward_key
+            for lnk in links
+        ):
+            return
+
+    resp = client.post(
+        f"{site}/rest/api/3/issueLink",
+        headers=headers,
+        json={"type": {"name": "Relates"}, "inwardIssue": {"key": inward_key}, "outwardIssue": {"key": outward_key}},
+    )
+    resp.raise_for_status()
+
+
+def _ensure_remote_link(
+    client: httpx.Client, site: str, headers: dict[str, str], issue_key: str, page_url: str, title: str
+) -> None:
+    existing_resp = client.get(f"{site}/rest/api/3/issue/{issue_key}/remotelink", headers=headers)
+    if existing_resp.status_code == 200:
+        if any((rl.get("object") or {}).get("url") == page_url for rl in existing_resp.json()):
+            return
+    resp = client.post(
+        f"{site}/rest/api/3/issue/{issue_key}/remotelink",
+        headers=headers,
+        json={"object": {"url": page_url, "title": title}},
+    )
+    resp.raise_for_status()
+
+
+def _normalize_confluence_url(site: str, page: dict[str, Any]) -> str:
+    webui = str(page.get("_links", {}).get("webui", "")).strip()
+    if webui.startswith("http://") or webui.startswith("https://"):
+        return webui
+    if webui.startswith("/wiki"):
+        return f"{site}{webui}"
+    if webui:
+        return f"{site}/wiki{webui if webui.startswith('/') else '/' + webui}"
+    return f"{site}/wiki/pages/{page['id']}"
 
 
 def _ensure_confluence_eval_page(
@@ -158,7 +232,7 @@ def _ensure_confluence_eval_page(
         page = existing.json()["results"][0]
         return {
             "id": str(page["id"]),
-            "url": f"{site}/wiki{page.get('_links', {}).get('webui', '')}",
+            "url": _normalize_confluence_url(site, page),
         }
 
     create_resp = client.post(
@@ -175,11 +249,18 @@ def _ensure_confluence_eval_page(
     page = create_resp.json()
     return {
         "id": str(page["id"]),
-        "url": f"{site}/wiki{page.get('_links', {}).get('webui', '')}",
+        "url": _normalize_confluence_url(site, page),
     }
 
 
-def seed_live_site(site: str, project: str, space: str, email: str, token: str) -> None:
+def seed_live_site(
+    site: str,
+    project: str,
+    space: str,
+    email: str,
+    token: str,
+    transport: httpx.BaseTransport | None = None,
+) -> dict[str, Any]:
     site = site.rstrip("/")
     headers = {
         "Authorization": _basic_auth_header(email, token),
@@ -190,58 +271,80 @@ def seed_live_site(site: str, project: str, space: str, email: str, token: str) 
     fresh_date = now_utc.strftime("%Y-%m-%d")
     stale_16d_date = (now_utc - timedelta(days=16)).strftime("%Y-%m-%d")
 
-    with httpx.Client(timeout=20.0) as client:
-        # 1. Core 4 release tickets + blockers + INC-77
+    with httpx.Client(timeout=20.0, transport=transport) as client:
+        # 1. Core 4 release tickets sharing rg-demo-* labels with Forge projectPage seeder
         r_clean = _ensure_jira_issue(
-            client, site, headers, project, "rg-23-clean",
-            "[Demo] Release 2.3 Clean (GO)", "Epic", "Medium",
+            client, site, headers, project, "rg-demo-2-3-clean",
+            "[Demo] Release 2.3 — Clean Candidate (GO)", "Epic", "Medium",
             "Clean release 2.3 with all child work Done and fresh passing evaluation.",
+            legacy_labels=["rg-23-clean"],
         )
         r_risky = _ensure_jira_issue(
-            client, site, headers, project, "rg-24-risky",
-            "[Demo] Release 2.4 — Try me: assign this to Release Gate (RISKY)", "Epic", "High",
+            client, site, headers, project, "rg-demo-2-4-risky",
+            "[Demo] Release 2.4 — Risky + Graph Catch INC-77 (RISKY with Confluence eval)", "Epic", "High",
             "Release 2.4 with 2 open High bugs and 16-day-old evaluation report.",
+            legacy_labels=["rg-24-risky"],
         )
         r_blocked = _ensure_jira_issue(
-            client, site, headers, project, "rg-25-blocked",
-            "[Demo] Release 2.5 Blocked (NO-GO)", "Epic", "Highest",
-            "Release 2.5 with an open Blocker bug.",
+            client, site, headers, project, "rg-demo-2-5-blocked",
+            "[PINNED] Try me: assign this to Release Gate — Release 2.5 (Blocked NO-GO)", "Epic", "Highest",
+            "Pinned Quick-Start release (Release 2.5): assign to @ReleaseGate for immediate NO-GO.",
+            legacy_labels=["rg-25-blocked"],
         )
         r_no_eval = _ensure_jira_issue(
-            client, site, headers, project, "rg-26-noeval",
-            "[Demo] Release 2.6 Missing Eval (INSUFFICIENT EVIDENCE)", "Epic", "Medium",
+            client, site, headers, project, "rg-demo-2-6-no-eval",
+            "[Demo] Release 2.6 — Missing Eval Report (INSUFFICIENT EVIDENCE)", "Epic", "Medium",
             "Release 2.6 with linked work items and no evaluation report.",
+            legacy_labels=["rg-26-noeval"],
         )
 
-        # Child items & historical INC-77 (NOT linked directly to Release 2.4)
+        # Child items & historical INC-77 (INC-77 intentionally left unlinked from 2.4 for two-hop Graph catch)
         inc_77 = _ensure_jira_issue(
-            client, site, headers, project, "rg-inc-77",
+            client, site, headers, project, "rg-demo-inc-77",
             "INC-77: Gateway latency spike on shared payment service", "Incident", "High",
             "Historical incident resolved 6 days ago on shared payment service.",
             mark_done=True,
+            legacy_labels=["rg-inc-77"],
         )
         b_high1 = _ensure_jira_issue(
-            client, site, headers, project, "rg-app-412",
+            client, site, headers, project, "rg-demo-app-412",
             "APP-412: Retry jitter missing under burst load", "Bug", "High",
             "Open High bug linked to Release 2.4.",
+            legacy_labels=["rg-app-412"],
         )
         b_high2 = _ensure_jira_issue(
-            client, site, headers, project, "rg-app-418",
+            client, site, headers, project, "rg-demo-app-418",
             "APP-418: Cache key collision on tenant switch", "Bug", "High",
             "Second open High bug linked to Release 2.4.",
+            legacy_labels=["rg-app-418"],
         )
         b_blocker = _ensure_jira_issue(
-            client, site, headers, project, "rg-blk-250",
+            client, site, headers, project, "rg-demo-blk-250",
             "Checkout payment idempotency blocker", "Bug", "Highest",
             "Open Blocker preventing Release 2.5.",
+            legacy_labels=["rg-blk-250"],
+        )
+        t_clean = _ensure_jira_issue(
+            client, site, headers, project, "rg-demo-clean-2301",
+            "Release 2.3 verification checklist complete", "Task", None,
+            "Completed work item linked to Release 2.3.",
+            mark_done=True,
+        )
+        t_noeval = _ensure_jira_issue(
+            client, site, headers, project, "rg-demo-noeval-2601",
+            "Billing migration telemetry task", "Task", None,
+            "Completed task linked to Release 2.6 (intentionally missing eval report).",
+            mark_done=True,
         )
 
-        for parent, child in [(r_risky, b_high1), (r_risky, b_high2), (r_blocked, b_blocker)]:
-            client.post(
-                f"{site}/rest/api/3/issueLink",
-                headers=headers,
-                json={"type": {"name": "Relates"}, "inwardIssue": {"key": parent}, "outwardIssue": {"key": child}},
-            )
+        for parent, child in [
+            (r_risky, b_high1),
+            (r_risky, b_high2),
+            (r_blocked, b_blocker),
+            (r_clean, t_clean),
+            (r_no_eval, t_noeval),
+        ]:
+            _ensure_issue_link(client, site, headers, parent, child)
 
         # Confluence eval pages (fresh for 2.3, 16d stale + two-hop INC-77 link for 2.4)
         eval_23 = _ensure_confluence_eval_page(
@@ -264,25 +367,21 @@ def seed_live_site(site: str, project: str, space: str, email: str, token: str) 
         )
 
         for issue_key, page in [(r_clean, eval_23), (r_risky, eval_24)]:
-            client.post(
-                f"{site}/rest/api/3/issue/{issue_key}/remotelink",
-                headers=headers,
-                json={"object": {"url": page["url"], "title": f"Confluence Eval ({issue_key})"}},
+            _ensure_remote_link(
+                client, site, headers, issue_key, page["url"], f"Confluence Eval ({issue_key})"
             )
-        print(
-            json.dumps(
-                {
-                    "seeded_releases": {
-                        "2.3_clean": r_clean,
-                        "2.4_risky": r_risky,
-                        "2.5_blocked": r_blocked,
-                        "2.6_no_eval": r_no_eval,
-                        "inc_77": inc_77,
-                    }
-                },
-                indent=2,
-            )
-        )
+
+        summary_payload = {
+            "seeded_releases": {
+                "2.3_clean": r_clean,
+                "2.4_risky": r_risky,
+                "2.5_blocked": r_blocked,
+                "2.6_no_eval": r_no_eval,
+                "inc_77": inc_77,
+            }
+        }
+        print(json.dumps(summary_payload, indent=2))
+        return summary_payload
 
 
 def main() -> int:
