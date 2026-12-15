@@ -63,7 +63,7 @@ Executed via `python scripts/run_evals.py` (**47/47 pytest tests passed; 39/39 a
 | `tests/test_labeled_benchmark_and_p0.py` | 30-release synthetic benchmark, SSE streaming, 10x determinism | **3 / 3 PASSED** | **`30/30` exact match**, **`0/14` false GO**, **`0` uncited claims**. |
 | `tests/test_security_and_edge_cases.py` | Live 2-user ACLs (`403` vs `200`), eval-page/comment-hidden prompt injection, dependency retries (`429`/`500`/timeout), scale, kill switch | **10 / 10 PASSED** | HTML comment injection neutralized, zero OAuth tokens in logs, secondary timeouts degrade safely (`INSUFFICIENT EVIDENCE`). |
 | `scripts/benchmark_latency.py` | Real TCP `uvicorn` (`20` `SendMessage` + `10` `SendStreamingMessage`, 20-issue scenario) | **PASSED** | Local HTTP/SSE overhead well within `5s` / `30s` / `60s` SLOs (`slos_met: true` under fixture + mock LLM; live Cloud/Gemini RTT adds at runtime). |
-| `forge-app` TypeScript (`tsc --noEmit`) | `src/connector/*`, `src/resolvers/*`, `src/frontend/*` | **PASSED** | `forge lint` pending interactive `forge login`. |
+| `forge-app` TypeScript (`tsc --noEmit` & `@forge/manifest`/`@forge/lint` client-side) | `manifest.yml`, `src/connector/*`, `src/resolvers/*`, `src/frontend/*` | **PASSED** | `MANIFEST_VALID: true`, `0` lint errors, `0` warnings (`forge login` + `forge deploy` server check pending auth). |
 | Live Smoke Probe (`uvicorn`) | `GET /health`, `GET /healthz`, unsigned `POST /a2a/json-rpc` | **3 / 3 PASSED** | `/health -> 200` (`<= 2s`), `/healthz -> 204`, unsigned A2A -> `401`. |
 
 See [docs/eval_status_report.md](docs/eval_status_report.md) for the live-site and human-check items required before final Codegeist submission.
