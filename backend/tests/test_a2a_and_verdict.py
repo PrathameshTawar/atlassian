@@ -37,6 +37,13 @@ async def test_a2a_rel_101_nogo_comment_only_default_and_adf_card(
     assert result["status"]["state"] == "TASK_STATE_COMPLETED"
     verdict = result["artifacts"][0]["parts"][0]["data"]
 
+    status_msg_text = result["status"]["message"]["parts"][0]["text"]
+    assert "### RELEASE GATE | REL-101 | NO-GO" in status_msg_text
+    assert "**What would change this verdict**" in status_msg_text
+    assert "What leaves Atlassian:" in status_msg_text
+    assert "Copy for Slack:" in status_msg_text
+    assert result["artifacts"][0]["parts"][1]["mediaType"] == "text/markdown"
+
     assert verdict["verdict"] == "NO-GO"
     assert verdict["confidence"] == "high"
     # Comment-only non-mutating default ("people decide")
@@ -139,14 +146,25 @@ async def test_four_verdict_classes_graph_catch_and_flip_change_note(
     assert r_insuf.json()["verdict"] == "INSUFFICIENT EVIDENCE"
     assert r_insuf.json()["confidence"] == "low"
 
-    # 3. REL-204 -> RISKY with Teamwork Graph incident INC-77 tagged [found via Teamwork Graph]
+    # 3. REL-204 -> RISKY: INC-77 from linked Confluence page + Staging Deploy from Teamwork Graph
     r_graph = await client.post("/api/v1/evaluate", headers=headers, json={"issue_key": "REL-204"})
     assert r_graph.status_code == 200
     g_body = r_graph.json()
     assert g_body["verdict"] == "RISKY"
     assert g_body["confidence"] == "medium"
-    assert any(r["found_via_graph"] and "INC-77" in r["cited_label"] for r in g_body["reasons"])
-    assert "[found via Teamwork Graph]" in json.dumps(g_body["adf_comment"])
+    assert any(
+        r["discovery_source"] == "confluence_two_hop"
+        and r["found_via_graph"] is False
+        and "INC-77" in r["cited_label"]
+        for r in g_body["reasons"]
+    )
+    assert any(
+        "Staging Deployment" in chk["check"] and chk["found_via_graph"] is True
+        for chk in g_body["checks"]
+    )
+    adf_str = json.dumps(g_body["adf_comment"])
+    assert "[found via linked Confluence page]" in adf_str
+    assert "[Teamwork Graph]" in adf_str
 
     # 4. Flip-to-Green on REL-101 with explicit Change Note
     r_first = await client.post("/api/v1/evaluate", headers=headers, json={"issue_key": "REL-101"})
