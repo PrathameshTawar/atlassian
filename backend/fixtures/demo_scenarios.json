@@ -203,7 +203,8 @@
           "owner": "SRE On-Call",
           "updated_at": "2026-12-04T09:00:00+00:00",
           "url": "https://demo.atlassian.net/browse/INC-77",
-          "from_teamwork_graph": true
+          "from_teamwork_graph": false,
+          "discovery_source": "confluence_two_hop"
         }
       ],
       "runbook": {
@@ -230,7 +231,7 @@
         "url": "https://demo.atlassian.net/wiki/spaces/EVAL/pages/20499",
         "updated_at": "2026-11-24T18:00:00+00:00",
         "table_html": "<table><tr><th>metric</th><th>value</th><th>threshold</th><th>date</th></tr><tr><td>eval_pass_rate</td><td>89</td><td>85</td><td>2026-11-24</td></tr><tr><td>safety_pass_rate</td><td>100</td><td>100</td><td>2026-11-24</td></tr></table>",
-        "from_teamwork_graph": true
+        "from_teamwork_graph": false
       }
     },
     "REL-203": {
