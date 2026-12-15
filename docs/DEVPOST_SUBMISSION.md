@@ -45,7 +45,7 @@ Assign a Jira release epic or ticket to **`@ReleaseGate`**. Within 60 seconds, R
 - **Public YouTube Demo (`< 5m`):** `<PENDING_YOUTUBE_URL>` *(shot list in [DEMO_SCRIPT.md](DEMO_SCRIPT.md))*
 - **Data Handling Doc:** [DATA_HANDLING.md](DATA_HANDLING.md) · **Judge Walkthrough:** [JUDGES.md](../JUDGES.md)
 
-- [x] Offline automated suite (`47/47` pytest checks, `39/39` automated P0 rows, `54/56` P1 rows = `96.4%`, `30/30` synthetic labeled releases, `0/14` false GO, `0` uncited claims, local 20-issue latency SLOs).
+- [x] Offline automated suite (`48/48` pytest checks, `39/39` automated P0 rows, `54/56` P1 rows = `96.4%`, `30/30` synthetic labeled releases, `0/14` false GO, `0` uncited claims, local 20-issue latency SLOs).
 - [x] Final `README.md`, `JUDGES.md`, `docs/BUILD_PLAN.md`, `docs/decisions.md`, `docs/DATA_HANDLING.md`, `docs/DEMO_SCRIPT.md`, `docs/eval_status_report.md`, and `docs/DEVPOST_SUBMISSION.md`.
 - [ ] Run `forge login`, deploy stable HTTPS backend (`backend/Dockerfile` / `render.yaml` / `railway.json`), set `FORGE_APP_ID` + `GEMINI_API_KEY`, and attach external uptime check to `/healthz`.
 - [ ] Complete Day 1–2 Spikes A, B, C on `go.atlassian.com/cloud-dev` and record live results in `docs/decisions.md`.
