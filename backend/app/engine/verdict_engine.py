@@ -13,8 +13,8 @@ from typing import Any
 from fastapi import HTTPException, status
 from pydantic import ValidationError
 
-from app.clients.adf_builder import build_verdict_adf
-from app.clients.atlassian import AtlassianProvider
+from app.clients.adf_builder import build_verdict_adf, build_verdict_markdown
+from app.clients.atlassian import AtlassianProvider, ProgressCallback
 from app.config import Settings
 from app.engine.citation_validator import validate_reason_citations
 from app.engine.rules import PolicyEvaluation, evaluate_release_policy
@@ -246,6 +246,7 @@ class VerdictEngine:
         fit_ctx: FITContext | None = None,
         post_comment: bool = True,
         create_follow_up_tasks: bool | None = None,
+        on_progress: ProgressCallback | None = None,
     ) -> ReleaseGateVerdict:
         started = time.perf_counter()
 
@@ -268,7 +269,11 @@ class VerdictEngine:
             issue_key=issue_key,
             invoking_user=invoking_user,
             fit_ctx=fit_ctx,
+            on_progress=on_progress,
         )
+
+        if on_progress is not None:
+            await on_progress(f"Applying Verdict Rules v1 & validating citations for {bundle.release_key}...")
 
         policy = evaluate_release_policy(bundle=bundle, settings=self._settings)
         citation_check = validate_reason_citations(policy.reasons, policy.retrieved_evidence)
@@ -277,6 +282,9 @@ class VerdictEngine:
             policy.warnings.append(
                 f"Dropped {citation_check.dropped_count} unverified claim(s) not backed by retrieved evidence."
             )
+
+        if on_progress is not None:
+            await on_progress(f"Composing Release Readiness brief ({policy.verdict})...")
 
         narrative, model_used = await self._synthesize_narrative(issue_key, policy)
 
@@ -388,6 +396,7 @@ class VerdictEngine:
             latency_ms=latency_ms,
         )
         verdict.adf_comment = build_verdict_adf(verdict)
+        verdict.markdown_summary = build_verdict_markdown(verdict)
 
         if post_comment:
             await self._provider.post_verdict_comment(
