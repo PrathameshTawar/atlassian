@@ -6,6 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 EvidenceSource = Literal["jira", "confluence", "teamwork_graph"]
+DiscoverySource = Literal["direct_jira", "confluence_page", "confluence_two_hop", "teamwork_graph"]
 
 
 def _utcnow() -> datetime:
@@ -32,6 +33,7 @@ class JiraIssueEvidence(BaseModel):
     comments: list[str] = Field(default_factory=list)
     url: str
     source: EvidenceSource = "jira"
+    discovery_source: DiscoverySource = "direct_jira"
     retrieved_at: datetime = Field(default_factory=_utcnow)
     created_at: datetime | None = None
     updated_at: datetime | None = None
@@ -44,8 +46,12 @@ class JiraIssueEvidence(BaseModel):
     def model_post_init(self, __context: object) -> None:
         if not self.evidence_id:
             self.evidence_id = f"jira:{self.key}"
-        if self.from_teamwork_graph and self.source == "jira":
-            self.source = "teamwork_graph"
+        if self.discovery_source == "confluence_two_hop":
+            self.from_teamwork_graph = False
+        elif self.from_teamwork_graph:
+            self.discovery_source = "teamwork_graph"
+            if self.source == "jira":
+                self.source = "teamwork_graph"
 
 
 class ConfluenceRunbookEvidence(BaseModel):
