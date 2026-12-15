@@ -110,11 +110,10 @@
     {"id": "IO-P1-03", "category": "Install and operations", "priority": "P1", "gate": "go-live", "test": "tests/test_day9_memorability_and_p1_suite.py::test_p1_concurrent_five_evaluations_and_forge_manifest_contract"}
   ],
   "pending_live_or_human": [
-    "Day 1 Spike A: assign starter Simulator on live dev site (requires forge login + go.atlassian.com/cloud-dev)",
-    "Day 2 Spikes B & C: deploy stub connector + run live TWG query on dev site",
-    "Day 6 Live HTTPS Host: deploy container to Render/Railway/AWS with persistent volume and live GEMINI_API_KEY",
-    "Day 8 Clean-Site Installs: install from share link on 3 clean Jira sites and record live p50/p95 latencies",
+    "Day 1–2 Spikes A, B & C: deploy remote + Forge app on live dev site, verify /graphql/twg & FIT JWKS & A2A reply vs. comment attribution",
+    "Day 6 Live HTTPS Host: deploy always-on container (Render Starter + /data disk or Cloud Run min-instances=1) + live GEMINI_API_KEY + /healthz uptime monitor",
+    "Day 8 Live Accuracy & Clean-Site Installs: run 4 seeded + ~10 real releases on live sites and install via Distribution link on 3 clean sites",
     "Day 9 Stranger Readability Test: >= 4/5 verdicts read correctly in 20s and <= 3 min install-to-verdict",
-    "Day 10 Video & Devpost: record <5 min public YouTube demo and submit Devpost entry"
+    "Day 10 Video & Devpost: fill baseline minutes/live links, record <5 min public YouTube demo, and submit Devpost entry"
   ]
 }
