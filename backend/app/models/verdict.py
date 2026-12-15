@@ -4,6 +4,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.models.evidence import DiscoverySource
+
 VerdictBadge = Literal["GO", "RISKY", "NO-GO", "INSUFFICIENT EVIDENCE"]
 ConfidenceLevel = Literal["high", "medium", "low"]
 
@@ -14,6 +16,7 @@ class CitedReason(BaseModel):
     cited_label: str
     cited_url: str
     found_via_graph: bool = False
+    discovery_source: DiscoverySource = "direct_jira"
     is_context_only: bool = False
 
 
@@ -24,6 +27,7 @@ class EvidenceCheckRow(BaseModel):
     cited_label: str
     cited_url: str | None = None
     found_via_graph: bool = False
+    discovery_source: DiscoverySource = "direct_jira"
 
 
 class FollowUpAction(BaseModel):
@@ -70,4 +74,5 @@ class ReleaseGateVerdict(BaseModel):
     model_name: str = "deterministic-policy-v1"
     evaluated_at: str = ""
     latency_ms: int = 0
+    markdown_summary: str = ""
     adf_comment: dict = Field(default_factory=dict)
