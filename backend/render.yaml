@@ -32,6 +32,6 @@ services:
       - key: KILL_SWITCH
         value: "false"
       - key: FORGE_APP_ID
-        sync: false
+        value: "3adf8328-9869-43f4-991e-c41b0516ae69"
       - key: GEMINI_API_KEY
         sync: false
