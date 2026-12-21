@@ -8,7 +8,7 @@
 
 - **Registered Forge App:** `easy flow` (`ari:cloud:ecosystem::app/3adf8328-9869-43f4-991e-c41b0516ae69`)
 - **Forge Clean-Site Install Link:** `<PENDING_FORGE_INSTALL_URL>` *(generated after `forge deploy` -> Developer Console -> Distribution)*
-- **Hosted Remote Backend Health Check:** `<PENDING_HTTPS_URL>/health`
+- **Hosted Remote Backend Health Check:** https://atlassian-218l.onrender.com/health
 - **Core Modules:** `rovo:agentConnector` (`release-gate-agent`), user-scoped Teamwork Graph / Confluence eval reads, `jira:projectPage` (`release-gate-demo-page`), and optional `graph:connector`.
 
 > **Rovo Enablement Note:** `rovo:agentConnector` requires Rovo / Jira Agent Assignment enabled on your Jira Cloud site. Release Gate automatically checks assignable agents in your project (`checkRovoStatus`). If `@ReleaseGate` does not appear, an explicit warning appears on the **Release Gate** project page and **Run Direct Release Gate Check** runs the exact same FIT-authenticated remote pipeline (`/api/v1/evaluate`) and posts the verdict comment directly.
