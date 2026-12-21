@@ -40,6 +40,8 @@ Assign a Jira release epic or ticket to **`@ReleaseGate`**. Within 60 seconds, R
 ## Pre-Submit Verification Checklist (Day 10 Ship)
 
 - **Repository URL:** `https://github.com/PrathameshTawar/atlassian`
+- **Registered Forge App:** `easy flow` (`ari:cloud:ecosystem::app/3adf8328-9869-43f4-991e-c41b0516ae69`)
+- **CI Status (Green):** `https://github.com/PrathameshTawar/atlassian/actions/runs/50482820977`
 - **Install Link:** `<PENDING_FORGE_INSTALL_URL>` *(update after `forge deploy` -> Developer Console -> Distribution -> test from fresh Atlassian account)*
 - **Live Health Endpoint:** `<PENDING_HTTPS_URL>/health`
 - **Public YouTube Demo (`< 5m`):** `<PENDING_YOUTUBE_URL>` *(shot list in [DEMO_SCRIPT.md](DEMO_SCRIPT.md))*
