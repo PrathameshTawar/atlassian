@@ -3,7 +3,7 @@
 # graph:connector is included as an optional/stretch ingestion module (cut cleanly if Spike B fails).
 # Run `forge register` to populate a real app.id and update remotes[].baseUrl before `forge deploy`.
 app:
-  id: ari:cloud:ecosystem::app/00000000-0000-0000-0000-000000000000
+  id: ari:cloud:ecosystem::app/3adf8328-9869-43f4-991e-c41b0516ae69
   runtime:
     name: nodejs24.x
 
@@ -12,9 +12,10 @@ modules:
     - key: release-gate-agent
       name: Release Gate
       description: >
-        Auditable pre-release evidence brief agent. Assign a release epic or ticket to
-        @ReleaseGate to evaluate Jira blockers, Confluence eval/runbook pages, and Teamwork Graph
-        relationships and post a cited GO / RISKY / NO-GO / INSUFFICIENT EVIDENCE card.
+        Auditable pre-release evidence brief agent. Assign a release epic or
+        ticket to @ReleaseGate to evaluate Jira blockers, Confluence
+        eval/runbook pages, and Teamwork Graph relationships and post a cited GO
+        / RISKY / NO-GO / INSUFFICIENT EVIDENCE card.
       productContexts:
         - jira
       protocols:
