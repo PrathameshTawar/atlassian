@@ -6,6 +6,7 @@
 
 ## 1. Clean-Site Install & Live Backend Links
 
+- **Registered Forge App:** `easy flow` (`ari:cloud:ecosystem::app/3adf8328-9869-43f4-991e-c41b0516ae69`)
 - **Forge Clean-Site Install Link:** `<PENDING_FORGE_INSTALL_URL>` *(generated after `forge deploy` -> Developer Console -> Distribution)*
 - **Hosted Remote Backend Health Check:** `<PENDING_HTTPS_URL>/health`
 - **Core Modules:** `rovo:agentConnector` (`release-gate-agent`), user-scoped Teamwork Graph / Confluence eval reads, `jira:projectPage` (`release-gate-demo-page`), and optional `graph:connector`.
