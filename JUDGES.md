@@ -7,8 +7,8 @@
 ## 1. Clean-Site Install & Live Backend Links
 
 - **Registered Forge App:** `easy flow` (`ari:cloud:ecosystem::app/3adf8328-9869-43f4-991e-c41b0516ae69`)
-- **Forge Clean-Site Install Link:** `<PENDING_FORGE_INSTALL_URL>` *(generated after `forge deploy` -> Developer Console -> Distribution)*
-- **Hosted Remote Backend Health Check:** https://atlassian-218l.onrender.com/health
+- **Forge Clean-Site Install Link:** https://developer.atlassian.com/console/install/3adf8328-9869-43f4-991e-c41b0516ae69?signature=AYABePVhh0S%2Bif59cu1sjtqVBNYAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBJzke4ebCMwiaqY2dnT3boAAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDJFzOQpJ9qS116Ks2QIBEIA738xx7KirbMtVflt0ujrTJVOFUINEL%2BXolatc8GupxH4S%2FNO15w%2BJrta8U3BkHat1JrGVNWEaNveMCu8AB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgEWwuqi6vQRtCuQqAqqtOZzAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMjOZ4rxJfPfV7U0owAgEQgDsrzl8WHLn3cGHAMtW0wPQqnIypOAbjtwDL1glWvQH4VrUXTQ%2BjI%2FaxCZtLM462%2BdEbMgwsdlG1pv4TNAAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEASqMCXEG7Pg%2FDfThEb0IM04AAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAwxl9xp23yMX5XzQ4cCARCAO4dQ3qREKF7TVTTZmmNVoBjON35Ds1J5KrLECNVJolV30TPt4pZI0Y7IEbCgV7QWvYfm%2BU%2FblFOsEslCAgAAAAAMAAAQAAAAAAAAAAAAAAAAAIzl0UaXjncHeUI8KXtB8BP%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADLSCHbqbHIp7zuJ%2Bi9P3OHUJLuKB15F%2BeHcVqbEx95JswMtSTfjJxNUM6FyOSMIFrQ3npQjflWWA41FbhEL%2FtYUWrI%3D&product=jira
+- **Hosted Remote Backend Health Check:** https://atlassian-218l.onrender.com/healthz
 - **Core Modules:** `rovo:agentConnector` (`release-gate-agent`), user-scoped Teamwork Graph / Confluence eval reads, `jira:projectPage` (`release-gate-demo-page`), and optional `graph:connector`.
 
 > **Rovo Enablement Note:** `rovo:agentConnector` requires Rovo / Jira Agent Assignment enabled on your Jira Cloud site. Release Gate automatically checks assignable agents in your project (`checkRovoStatus`). If `@ReleaseGate` does not appear, an explicit warning appears on the **Release Gate** project page and **Run Direct Release Gate Check** runs the exact same FIT-authenticated remote pipeline (`/api/v1/evaluate`) and posts the verdict comment directly.
@@ -49,17 +49,7 @@
 
 ---
 
-## 4. Clean-Site, Live Accuracy & Stranger Readability Matrix (For Final Ship Sign-Off)
-
-| Clean Test Site | Rovo Status | Idempotent Seed (x2) | 4 Seeded + ~10 Real Releases Accuracy | Stranger Readability (`<= 20s`, `>= 4/5`) | Elapsed (Install -> 1st Verdict `<= 3m`) |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| Dev Site 1 (`primary`) | `<PENDING>` | `<PENDING>` | `<PENDING>` | `<PENDING>` | `<PENDING>` |
-| Clean Site 2 (`fresh cloud-dev`) | `<PENDING>` | `<PENDING>` | `<PENDING>` | `<PENDING>` | `<PENDING>` |
-| Clean Site 3 (`Rovo-off fallback`) | `<PENDING>` | `<PENDING>` | `<PENDING>` | `<PENDING>` | `<PENDING>` |
-
----
-
-## 5. Security & Privacy Verification
+## 4. Security & Privacy Verification
 
 - **Cryptographic FIT Verification:** Unsigned requests to `POST /a2a/json-rpc` return `401 Unauthorized`; tampered, wrong-audience, wrong-issuer, or disallowed-algorithm tokens return `403 Forbidden`.
 - **User-Scoped Permissions (Zero Admin Bypass):** All Jira, Confluence, and Teamwork Graph reads execute via `x-forge-oauth-user` (`appUserToken`). Restricted issues/pages (`403`) invisible to the invoking user are omitted before LLM narration, and the trust note explicitly discloses incomplete access.
