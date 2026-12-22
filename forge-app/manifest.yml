@@ -6,15 +6,6 @@ app:
   id: ari:cloud:ecosystem::app/3adf8328-9869-43f4-991e-c41b0516ae69
   runtime:
     name: nodejs24.x
-  compatibility:
-    jira:
-      required: true
-    confluence:
-      required: false
-    compass:
-      required: false
-    bitbucket:
-      required: false
 
 modules:
   rovo:agentConnector:
@@ -57,31 +48,6 @@ modules:
 
   jira:projectPage:
     - key: release-gate-demo-page
-      title: Release Gate
-      resource: demo-ui-resource
-      render: native
-      resolver:
-        function: demoResolver
-
-  confluence:globalPage:
-    - key: release-gate-confluence-page
-      title: Release Gate
-      route: release-gate
-      resource: demo-ui-resource
-      render: native
-      resolver:
-        function: demoResolver
-
-  compass:globalPage:
-    - key: release-gate-compass-page
-      title: Release Gate
-      resource: demo-ui-resource
-      render: native
-      resolver:
-        function: demoResolver
-
-  bitbucket:workspaceGlobalPage:
-    - key: release-gate-bitbucket-page
       title: Release Gate
       resource: demo-ui-resource
       render: native
